@@ -250,8 +250,12 @@ def parse_proposal(text: str) -> dict:
         code = _strip_fences(code_block)
     if "def guard" not in code:
         raise ProposalParseError("the code section does not define guard()")
-    name = re.sub(r"[^a-zA-Z0-9_]+", "_", name.strip().lower()).strip("_")[:48] or "unnamed_guard"
-    return {"thought": thought, "name": name, "code": code}
+    name = re.sub(r"[^a-zA-Z0-9_]+", "_", name.strip().lower()).strip("_")[:48]
+    # Weaker models often drop the tags in Reflexion/debug turns: keep the prose before the code as a fallback
+    # description; the meta-agent carries name/thought over from earlier turns when they are missing here.
+    cut = min([i for i in (text.find("<code>"), text.find("```")) if i >= 0] or [len(text)])
+    notes = re.sub(r"</?(thought|name)>", "", text[:cut]).strip()[:1500]
+    return {"thought": thought, "name": name, "code": code, "notes": notes}
 
 
 def render_proposal(p: dict) -> str:

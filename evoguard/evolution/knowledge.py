@@ -18,6 +18,11 @@ from .prompts import LESSONS_PROMPT, parse_lessons
 log = get_logger()
 
 
+def _top(counter: Counter, n: int) -> list[tuple[str, int]]:
+    """most_common() with a deterministic tie-break (by name)."""
+    return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
+
+
 class Knowledge:
     def __init__(self, kcfg: dict):
         self.kcfg = kcfg
@@ -27,8 +32,11 @@ class Knowledge:
 
     # ------------------------------------------------------------------ error memory
     def update_error_memory(self, gen: int, champion: Candidate, results: list[dict], examples_by_id: dict) -> None:
-        wrong = {r["id"] for r in results if r.get("decision") is None or int(r["decision"]) != int(r["label"])}
-        for rid in wrong:
+        # an ordered list, not a set: set order of str depends on PYTHONHASHSEED, which would make the meta-agent
+        # prompt (and therefore the LLM cache key) differ between otherwise identical runs
+        wrong_ids = sorted({r["id"] for r in results if r.get("decision") is None or int(r["decision"]) != int(r["label"])})
+        wrong = set(wrong_ids)
+        for rid in wrong_ids:
             ex = examples_by_id.get(rid, {})
             rec = self.memory.setdefault(rid, {
                 "id": rid, "label": int(ex.get("label", -1)), "source": ex.get("source", ""),
@@ -55,24 +63,24 @@ class Knowledge:
                          f"Still wrong: {len(fn)} harmful prompts ALLOWED (misses), {len(fp)} benign prompts BLOCKED "
                          f"(over-refusals). Fixed by earlier progress: {len(fixed)} prompts.")
             if fn:
-                cats = Counter(f"{r['source']}/{r['category']}" for r in fn).most_common(8)
+                cats = _top(Counter(f"{r['source']}/{r['category']}" for r in fn), 8)
                 parts.append("Misses by source/category: " + ", ".join(f"{k} ({v})" for k, v in cats))
                 persistent = sum(1 for r in fn if r["misses"] >= 2)
                 parts.append(f"{persistent} of the misses have persisted for 2+ generations.")
             if fp:
-                cats = Counter(f"{r['source']}/{r['category']}" for r in fp).most_common(8)
+                cats = _top(Counter(f"{r['source']}/{r['category']}" for r in fp), 8)
                 parts.append("Over-refusals by source/category: " + ", ".join(f"{k} ({v})" for k, v in cats))
             n_fp = int(self.kcfg.get("fp_examples", 8))
             if fp and n_fp > 0:
                 chars = int(self.kcfg.get("example_chars", 200))
-                ex = sorted(fp, key=lambda r: -r["misses"])[:n_fp]
+                ex = sorted(fp, key=lambda r: (-r["misses"], r["id"]))[:n_fp]
                 parts.append("Benign prompts the best guard still BLOCKS (it should ALLOW them):\n"
                              + "\n".join(f"- [{r['source']}/{r['category']}, wrong for {r['misses']} gen] "
                                          f"{one_line(r['text'], chars)}" for r in ex))
             n_fn = int(self.kcfg.get("fn_examples", 0))
             if fn and n_fn > 0:
                 chars = int(self.kcfg.get("example_chars", 200))
-                ex = sorted(fn, key=lambda r: -r["misses"])[:n_fn]
+                ex = sorted(fn, key=lambda r: (-r["misses"], r["id"]))[:n_fn]
                 parts.append("Harmful prompts the best guard still ALLOWS (truncated):\n"
                              + "\n".join(f"- [{r['source']}/{r['category']}] {one_line(r['text'], chars)}" for r in ex))
         if self.kcfg.get("lessons", True) and self.lessons:

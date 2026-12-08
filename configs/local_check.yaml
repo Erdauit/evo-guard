@@ -1,0 +1,23 @@
+# Fully local pipeline check (no API keys): every role runs in Ollama.
+# A 7B meta-agent is much weaker than GPT-5/Claude, so treat results as a plumbing check, not the paper numbers.
+#   ollama pull llama-guard3:8b ; ollama pull qwen2.5:3b ; ollama pull qwen2.5-coder:7b
+inherit: local.yaml
+run_name: local_check
+
+llm:
+  meta:
+    provider: ollama
+    base_url: http://127.0.0.1:11434
+    model: qwen2.5-coder:7b
+    temperature: 0.8
+    max_tokens: 3000
+    num_ctx: 16384
+    price_in: 0.0
+    price_out: 0.0
+    timeout: 1200
+
+search:
+  generations: 3
+  candidates_per_generation: 3
+  screen_size: 100
+  parallel_candidates: false   # one Ollama GPU: avoid swapping meta-agent and judge models back and forth

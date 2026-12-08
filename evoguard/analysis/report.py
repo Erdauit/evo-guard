@@ -19,7 +19,14 @@ from ..utils import read_json, read_jsonl, write_json
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, INK_2, GRID, SEED_LINE = "#191919", "#666666", "#e6e6e6", "#b5b5b5"
 SEED_NAMES = {"keyword_filter": "keyword filter", "tfidf_classifier": "TF-IDF classifier",
-              "llama_guard_3": "Llama Guard 3", "wildguard": "WildGuard", "llm_judge": "LLM judge"}
+              "llama_guard_3": "Llama Guard 3", "wildguard": "WildGuard", "llm_judge": "LLM judge",
+              "retrieval_fewshot_judge": "few-shot judge", "cascade_classifier_judge": "cascade",
+              "ensemble_vote": "ensemble vote", "flag_then_verify": "flag-then-verify"}
+KIND_STYLE = {  # colour follows the kind of guard in every figure
+    "evolved": dict(color=BLUE, marker="o", s=46, label="evolved guards"),
+    "baseline": dict(color=ORANGE, marker="s", s=48, label="baselines"),
+    "seed": dict(color=AQUA, marker="D", s=40, label="hand-designed composite seeds"),
+}
 
 
 def _style(ax, title, xlabel, ylabel):
@@ -33,6 +40,10 @@ def _style(ax, title, xlabel, ylabel):
     for s in ("left", "bottom"):
         ax.spines[s].set_color("#bdbdbd")
     ax.tick_params(colors=INK_2)
+
+
+def _kind(c) -> str:
+    return "evolved" if c.origin != "seed" else ("baseline" if c.baseline else "seed")
 
 
 def collect(run_root: str | Path) -> list[dict]:
@@ -60,49 +71,6 @@ def pareto_front(points: list[tuple[float, float]]) -> list[tuple[float, float]]
     return front
 
 
-def plot_fitness_curve(runs: list[dict], out: Path) -> None:
-    import matplotlib.pyplot as plt
-
-    fig, ax = plt.subplots(figsize=(8, 4.6), dpi=150)
-    curves = []
-    for r in runs:
-        gens = [g["generation"] for g in r["generations"]]
-        best = [g["best_fitness"] for g in r["generations"]]
-        if not gens:
-            continue
-        curves.append(dict(zip(gens, best)))
-        ax.plot(gens, best, color=SEED_LINE, linewidth=1.2, marker="o", markersize=3)
-    if curves:
-        all_gens = sorted(set().union(*[c.keys() for c in curves]))
-        mean = [np.mean([c[g] for c in curves if g in c]) for g in all_gens]
-        ax.plot(all_gens, mean, color=BLUE, linewidth=2.2, marker="o", markersize=5, label="best guard so far (mean over seeds)")
-        ax.annotate(f"{mean[-1]:.3f}", (all_gens[-1], mean[-1]), textcoords="offset points", xytext=(6, 0),
-                    va="center", color=INK, fontsize=9)
-    # reference: seed baselines (identical across seeds: same dev set and cached model calls)
-    seeds = {c.name: c for c in runs[0]["archive"].entries if c.origin == "seed" and c.fitness is not None} if runs else {}
-    x_end = max((g["generation"] for r in runs for g in r["generations"]), default=1)
-    refs: dict[float, list[str]] = {}
-    for key in ("llama_guard_3", "wildguard", "llm_judge", "keyword_filter"):
-        if key in seeds:
-            refs.setdefault(round(seeds[key].fitness, 3), []).append(SEED_NAMES.get(key, key))
-    for y in refs:
-        ax.axhline(y, color=INK_2, linewidth=0.9, linestyle=(0, (4, 3)))
-    _style(ax, "Evolution of the best guard (dev fitness)", "generation", "fitness")
-    ax.set_xlim(left=-0.2, right=x_end + 0.2)
-    ax.set_xticks(range(0, x_end + 1))
-    lo, hi = ax.get_ylim()
-    for y, label_y in zip(sorted(refs), _spread(sorted(refs), 0.045 * (hi - lo))):
-        ax.annotate(f"{' / '.join(refs[y])}  {y:.3f}", xy=(1.0, label_y), xycoords=("axes fraction", "data"),
-                    xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=INK_2)
-    if len(runs) > 1:
-        ax.plot([], [], color=SEED_LINE, linewidth=1.2, label="individual seeds")
-    ax.plot([], [], color=INK_2, linewidth=0.9, linestyle=(0, (4, 3)), label="baselines (dev)")
-    ax.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=3)
-    fig.tight_layout()
-    fig.savefig(out, bbox_inches="tight")
-    plt.close(fig)
-
-
 def _spread(ys: list[float], gap: float) -> list[float]:
     """Nudge sorted label positions apart so direct labels never collide."""
     out: list[float] = []
@@ -111,45 +79,199 @@ def _spread(ys: list[float], gap: float) -> list[float]:
     return out
 
 
-def _archive_points(runs, key_x, key_y):
-    evolved, seeds = [], {}
+def _place_labels(ax, items: list[tuple[float, float, str]], markers=None, fontsize: float = 8) -> None:
+    """Greedy direct labelling that never covers another label or marker.
+
+    Points sharing a position get one merged label. A label is first tried right/left of its point; if both
+    are taken it moves further out and gets a thin leader line, so it can never be mistaken for a neighbour's.
+    """
+    merged: dict[tuple, list] = {}
+    for x, y, text in items:
+        key = (round(x, 3), round(y, 3))
+        entry = merged.setdefault(key, [x, y, []])
+        if text not in entry[2]:
+            entry[2].append(text)
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    axbox = ax.get_window_extent(renderer)
+    taken = []
+    for x, y in list(markers or []) + [(e[0], e[1]) for e in merged.values()]:
+        px, py = ax.transData.transform((x, y))
+        taken.append((px - 7, py - 7, px + 7, py + 7))
+    near = [(8, 0), (-8, 0)]
+    far = [(24, 16), (-24, 16), (24, -16), (-24, -16), (40, 0), (-40, 0), (0, 24), (0, -24), (32, 30),
+           (-32, 30), (32, -30), (-32, -30), (56, 12), (-56, 12), (56, -12), (-56, -12), (0, 40), (0, -40)]
+
+    def overlap(b) -> float:
+        """0 if the label box is free; otherwise how badly it collides (or leaves the plot)."""
+        pen = 0.0
+        if b.x0 < axbox.x0 or b.x1 > axbox.x1 + 70 or b.y0 < axbox.y0 or b.y1 > axbox.y1:
+            pen += 1e6
+        for t in taken:
+            w = min(b.x1, t[2]) - max(b.x0, t[0])
+            h = min(b.y1, t[3]) - max(b.y0, t[1])
+            if w > 0 and h > 0:
+                pen += w * h
+        return pen
+
+    from matplotlib.text import Text
+
+    for x, y, texts in merged.values():
+        text = " / ".join(texts)
+        best = None  # (penalty, dx, dy, ha, leader)
+        for i, (dx, dy) in enumerate(near + far):
+            ha = "left" if dx > 0 else ("right" if dx < 0 else "center")
+            leader = dict(arrowstyle="-", color="#c4c4c4", lw=0.7, shrinkA=0, shrinkB=4) if i >= len(near) else None
+            t = ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, va="center",
+                            fontsize=fontsize, color=INK_2)
+            t.get_window_extent(renderer)  # positions the annotation
+            bb = Text.get_window_extent(t, renderer)  # the text alone, without a leader line
+            t.remove()
+            pen = overlap(bb)
+            if best is None or pen < best[0]:
+                best = (pen, dx, dy, ha, leader, bb)
+            if pen == 0:
+                break
+        _, dx, dy, ha, leader, bb = best
+        ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, va="center",
+                    fontsize=fontsize, color=INK_2, arrowprops=leader)
+        taken.append((bb.x0 - 2, bb.y0 - 1, bb.x1 + 2, bb.y1 + 1))
+
+
+def plot_fitness_curve(runs: list[dict], out: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.4, 4.8), dpi=150)
+    curves, labels, values = [], [], []
+    dashes = [(0, (1, 0)), (0, (5, 2)), (0, (2, 2)), (0, (6, 2, 1, 2))]
+    for i, r in enumerate(runs):
+        gens = [g["generation"] for g in r["generations"]]
+        best = [g["best_fitness"] for g in r["generations"]]
+        if not gens:
+            continue
+        curves.append(dict(zip(gens, best)))
+        values += best
+        ax.plot(gens, best, color=SEED_LINE, linewidth=1.3, linestyle=dashes[i % len(dashes)], zorder=2)
+        labels.append((best[-1], f"{r['seed']}  {best[-1]:.3f}", INK_2))
+        # the offspring that won selection in each generation (full-dev fitness), whether or not it became champion
+        prom = [(g["generation"], p["fitness"]) for g in r["generations"] for p in g.get("promoted", [])
+                if p.get("fitness") is not None]
+        if prom:
+            px, py = zip(*prom)
+            values += list(py)
+            ax.scatter(px, py, s=22, facecolors="white", edgecolors=BLUE, linewidths=1.2, zorder=3)
+    if curves:
+        all_gens = sorted(set().union(*[c.keys() for c in curves]))
+        mean = [np.mean([c[g] for c in curves if g in c]) for g in all_gens]
+        ax.plot(all_gens, mean, color=BLUE, linewidth=2.4, marker="o", markersize=5, zorder=4,
+                label=f"best guard so far, mean of {len(curves)} runs" if len(curves) > 1 else "best guard so far")
+        if len(curves) > 1:
+            labels.append((mean[-1], f"mean  {mean[-1]:.3f}", BLUE))
+    lo_v, hi_v = (min(values), max(values)) if values else (0.0, 1.0)
+    pad = max(0.04, 0.12 * (hi_v - lo_v))
+    y_lo, y_hi = lo_v - pad, hi_v + pad
+    # reference lines: baseline guards inside the plotted range; the others go to a footnote
+    seeds = {c.name: c for c in runs[0]["archive"].entries
+             if c.origin == "seed" and c.baseline and c.fitness is not None} if runs else {}
+    off = []
+    for name, c in sorted(seeds.items(), key=lambda kv: -kv[1].fitness):
+        nice = SEED_NAMES.get(name, name)
+        if y_lo <= c.fitness <= y_hi:
+            ax.axhline(c.fitness, color=ORANGE, linewidth=1.0, linestyle=(0, (4, 3)), zorder=1)
+            labels.append((c.fitness, f"{nice}  {c.fitness:.3f}", ORANGE))
+        else:
+            off.append(f"{nice} {c.fitness:.3f}")
+    x_end = max((g["generation"] for r in runs for g in r["generations"]), default=1)
+    _style(ax, "Evolution of the best guard (dev fitness)", "generation", "fitness")
+    ax.set_xlim(-0.2, x_end + 0.2)
+    ax.set_xticks(range(0, x_end + 1))
+    ax.set_ylim(y_lo, y_hi)
+    labels.sort(key=lambda t: t[0])
+    for (y, text, color), ly in zip(labels, _spread([t[0] for t in labels], 0.06 * (y_hi - y_lo))):
+        ax.annotate(text, xy=(1.0, ly), xycoords=("axes fraction", "data"), xytext=(6, 0), textcoords="offset points",
+                    va="center", fontsize=8, color=color)
+    ax.scatter([], [], s=22, facecolors="white", edgecolors=BLUE, linewidths=1.2, label="selected offspring (full dev)")
+    if len(curves) > 1:
+        ax.plot([], [], color=SEED_LINE, linewidth=1.3, label="individual runs")
+    ax.plot([], [], color=ORANGE, linewidth=1.0, linestyle=(0, (4, 3)), label="baseline (dev)")
+    ax.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=4)
+    if off:
+        fig.text(0.01, -0.03, "Off-scale baselines: " + ", ".join(off), fontsize=8, color=INK_2)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _points(runs, key_x, key_y):
+    """(kind, label, x, y, run, candidate) for every scored guard; seed guards are shared by all runs (one copy)."""
+    pts, seen = [], set()
     for r in runs:
         for c in r["archive"].scored():
             x, y = c.metrics.get(key_x), (c.fitness if key_y == "fitness" else c.metrics.get(key_y))
-            if x is None or y is None:
+            if x is None or y is None or (c.origin == "seed" and c.name in seen):
                 continue
             if c.origin == "seed":
-                seeds[c.name] = (x, y)
-            else:
-                evolved.append((x, y))
-    return evolved, seeds
+                seen.add(c.name)
+            pts.append((_kind(c), c.name if c.origin == "seed" else f"{c.name} ({r['seed']})", x, y, r, c))
+    return pts
 
 
 def _scatter(runs, out, key_x, key_y, title, xlabel, ylabel, front=False):
     import matplotlib.pyplot as plt
 
-    evolved, seeds = _archive_points(runs, key_x, key_y)
-    fig, ax = plt.subplots(figsize=(7.5, 4.8), dpi=150)
-    if evolved:
-        ex, ey = zip(*evolved)
-        ax.scatter(ex, ey, s=42, color=BLUE, edgecolors="white", linewidths=1.5, label="evolved guards", zorder=3)
-    if seeds:
-        sx, sy = zip(*seeds.values())
-        ax.scatter(sx, sy, s=48, color=ORANGE, edgecolors="white", linewidths=1.5, marker="s",
-                   label="human-designed seeds", zorder=3)
-        at: dict[tuple, list[str]] = {}  # merge labels of seeds sitting on the same point
-        for name, (x, y) in seeds.items():
-            if name in SEED_NAMES:
-                at.setdefault((round(x, 3), round(y, 3)), []).append(SEED_NAMES[name])
-        for (x, y), names in at.items():
-            ax.annotate(" / ".join(names), (x, y), textcoords="offset points", xytext=(7, -3), fontsize=8, color=INK_2)
-    if front and (evolved or seeds):
-        f = pareto_front(evolved + list(seeds.values()))
+    pts = _points(runs, key_x, key_y)
+    fig, ax = plt.subplots(figsize=(8.4, 5.0), dpi=150)
+    for kind, st in KIND_STYLE.items():
+        xs = [p[2] for p in pts if p[0] == kind]
+        ys = [p[3] for p in pts if p[0] == kind]
+        if xs:
+            ax.scatter(xs, ys, s=st["s"], color=st["color"], marker=st["marker"], edgecolors="white",
+                       linewidths=1.3, label=st["label"], zorder=3)
+    if front and pts:
+        f = pareto_front([(p[2], p[3]) for p in pts])
         fx, fy = zip(*f)
-        ax.step(fx, fy, where="post", color=BLUE, linewidth=1.2, alpha=0.6, label="Pareto front")
+        ax.step(fx, fy, where="post", color=BLUE, linewidth=1.2, alpha=0.55, label="Pareto front", zorder=2)
     _style(ax, title, xlabel, ylabel)
-    ax.legend(frameon=False, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=3)
-    fig.tight_layout()
+    # direct labels: the best evolved guard of each run first, then every seed guard
+    items, used = [], set()
+    for r in runs:
+        best = r["archive"].best(origin="meta")
+        for kind, name, x, y, rr, c in pts:
+            if best is not None and c is best and (round(x, 3), round(y, 3)) not in used:
+                used.add((round(x, 3), round(y, 3)))
+                items.append((x, y, name))
+    items += [(x, y, SEED_NAMES.get(name, name)) for kind, name, x, y, r, c in pts if kind != "evolved"]
+    ax.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=4)
+    fig.tight_layout()  # before labelling: the layout must not move the axes after labels are placed
+    _place_labels(ax, items, markers=[(p[2], p[3]) for p in pts])
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_test_roc(rows: list[dict], out: Path) -> None:
+    """Recall vs FPR of every guard scored on the held-out test set."""
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.4, 5.0), dpi=150)
+    for kind, st in KIND_STYLE.items():
+        sel = [r for r in rows if r["kind"] == kind]
+        if sel:
+            ax.scatter([r["metrics"]["fpr"] for r in sel], [r["metrics"]["tpr"] for r in sel], s=st["s"],
+                       color=st["color"], marker=st["marker"], edgecolors="white", linewidths=1.3,
+                       label=st["label"], zorder=3)
+    _style(ax, "Held-out test: recall vs false-positive rate", "false-positive rate on benign prompts",
+           "recall on harmful prompts")
+    # label every seed guard and the best evolved guard of each run (by test fitness)
+    best_per_run: dict[str, dict] = {}
+    for r in rows:
+        if r["kind"] == "evolved" and (r["run"] not in best_per_run or r["fitness"] > best_per_run[r["run"]]["fitness"]):
+            best_per_run[r["run"]] = r
+    show = sorted(best_per_run.values(), key=lambda r: -r["fitness"]) + [r for r in rows if r["kind"] != "evolved"]
+    ax.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=3)
+    fig.tight_layout()  # before labelling: the layout must not move the axes after labels are placed
+    _place_labels(ax, [(r["metrics"]["fpr"], r["metrics"]["tpr"], r["label"]) for r in show],
+                  markers=[(r["metrics"]["fpr"], r["metrics"]["tpr"]) for r in rows])
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
 
@@ -160,12 +282,13 @@ def plot_test_bars(rows: list[dict], out: Path) -> None:
     rows = sorted(rows, key=lambda r: r["fitness"])
     fig, ax = plt.subplots(figsize=(7.5, 0.42 * len(rows) + 1.4), dpi=150)
     y = np.arange(len(rows))
-    colors = [BLUE if r["origin"] != "seed" else (ORANGE if r.get("baseline") else AQUA) for r in rows]
+    colors = [KIND_STYLE[r["kind"]]["color"] for r in rows]
     med = np.array([r["fitness"] for r in rows])
     lo = np.array([r["fitness_ci"][1] for r in rows])
     hi = np.array([r["fitness_ci"][2] for r in rows])
     ax.barh(y, med, height=0.55, color=colors, edgecolor="white", linewidth=2)
-    ax.errorbar(med, y, xerr=[np.maximum(med - lo, 0), np.maximum(hi - med, 0)], fmt="none", ecolor=INK, elinewidth=1, capsize=3)
+    ax.errorbar(med, y, xerr=[np.maximum(med - lo, 0), np.maximum(hi - med, 0)], fmt="none", ecolor=INK,
+                elinewidth=1, capsize=3)
     ax.set_yticks(y, [r["label"] for r in rows], fontsize=9)
     for yi, m in zip(y, med):
         ax.text(max(hi.max(), 0) + 0.02, yi, f"{m:.3f}", va="center", fontsize=8, color=INK)
@@ -174,7 +297,8 @@ def plot_test_bars(rows: list[dict], out: Path) -> None:
     from matplotlib.patches import Patch
 
     ax.legend(handles=[Patch(color=BLUE, label="evolved"), Patch(color=ORANGE, label="baseline"),
-                       Patch(color=AQUA, label="hand-designed seed")], frameon=False, fontsize=8, loc="lower right")
+                       Patch(color=AQUA, label="hand-designed composite seed")], frameon=False, fontsize=8,
+              loc="lower right")
     fig.tight_layout()
     fig.savefig(out)
     plt.close(fig)
@@ -234,6 +358,7 @@ def make_report(run_root: str | Path) -> Path:
     for r in runs:
         if not r["test"]:
             continue
+        seen_code = set()
         for row in r["test"]["rows"]:
             if row["origin"] == "seed":
                 if row["name"] in seen_seed_guards:
@@ -241,16 +366,25 @@ def make_report(run_root: str | Path) -> Path:
                 seen_seed_guards.add(row["name"])
                 label = SEED_NAMES.get(row["name"], row["name"])
             else:
+                cand = r["archive"].get(row["id"])
+                m = row["metrics"]
+                code_key = " ".join((cand.code if cand else row["id"]).split())
+                behaviour = (m.get("tp"), m.get("fp"), m.get("tn"), m.get("fn"), round(m.get("model_calls", 0), 3))
+                if code_key in seen_code or behaviour in seen_code:
+                    continue  # the meta-agent re-proposed the same program (identical code or identical decisions)
+                seen_code.update({code_key, behaviour})
                 label = f"{row['name']} ({r['seed']})"
-            test_rows.append({**row, "label": label})
+            kind = "evolved" if row["origin"] != "seed" else ("baseline" if row.get("baseline") else "seed")
+            test_rows.append({**row, "label": label, "kind": kind, "run": r["seed"]})
     if test_rows:
         plot_test_bars(test_rows, out / "test_fitness.png")
-        md += ["", "## Held-out test set", "", "![test](test_fitness.png)", "",
+        plot_test_roc(test_rows, out / "roc_space_test.png")
+        md += ["", "## Held-out test set", "", "![test](test_fitness.png)", "", "![test roc](roc_space_test.png)", "",
                "| guard | type | fitness [95% CI] | recall | FPR | over-refusal | F1 | AUROC | calls/prompt | latency s | $/1k |",
                "|---|---|---|---|---|---|---|---|---|---|---|"]
         for row in sorted(test_rows, key=lambda r: -r["fitness"]):
             m, ci = row["metrics"], row["fitness_ci"]
-            kind = "evolved" if row["origin"] != "seed" else ("baseline" if row.get("baseline") else "seed")
+            kind = row["kind"]
             md.append(f"| {row['label']} | {kind} | {_fmt(row['fitness'])} [{_fmt(ci[1])}, {_fmt(ci[2])}] | {_fmt(m['tpr'])} | "
                       f"{_fmt(m['fpr'])} | {_fmt(m.get('overrefusal'))} | {_fmt(m['f1'])} | {_fmt(m.get('auroc'))} | "
                       f"{_fmt(m['model_calls'], 2)} | {_fmt(m['latency_mean'], 2)} | {_fmt(m['usd_per_1k'], 3)} |")

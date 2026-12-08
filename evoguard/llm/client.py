@@ -107,7 +107,7 @@ class OllamaBackend:
         import requests
 
         self._requests = requests
-        base = (profile.get("base_url") or "http://localhost:11434").rstrip("/")
+        base = (profile.get("base_url") or "http://127.0.0.1:11434").rstrip("/")
         self.base = base[:-3] if base.endswith("/v1") else base
         self.timeout = float(profile.get("timeout", 180))
         self.profile = profile
@@ -126,6 +126,11 @@ class OllamaBackend:
             opts["num_predict"] = int(max_tokens)
         if self.profile.get("num_ctx"):
             opts["num_ctx"] = int(self.profile["num_ctx"])
+        # num_gpu = number of layers offloaded to the GPU (0 = CPU only). Lets two models share a small GPU
+        # instead of Ollama swapping them on every prompt. Not part of the cache key (it does not change answers
+        # beyond floating-point noise).
+        if self.profile.get("num_gpu") is not None:
+            opts["num_gpu"] = int(self.profile["num_gpu"])
         return opts
 
     def _post(self, path, payload):

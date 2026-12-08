@@ -81,7 +81,9 @@ def cmd_evolve(cfg, args):
     for s in seeds:
         summary = run_search(cfg, seed=int(s), generations=args.generations)
         b = summary["best"]
-        print(f"[seed {s}] best: {b['name']} fitness={b['fitness']} (CI {b['fitness_ci']})")
+        ci = b.get("fitness_ci") or []
+        ci_txt = f" (bootstrap median {ci[0]:.3f}, 95% CI [{ci[1]:.3f}, {ci[2]:.3f}])" if len(ci) == 3 else ""
+        print(f"[seed {s}] best: {b['name']} [{b['id']}] fitness={b['fitness']:.3f}{ci_txt}")
 
 
 def cmd_evaluate(cfg, args):

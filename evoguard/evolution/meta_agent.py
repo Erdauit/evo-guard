@@ -31,6 +31,14 @@ class MetaAgent:
                                        {"role": "user", "content": FORMAT_REMINDER}]
         raise ProposalParseError(f"meta-agent reply unparseable after 3 attempts: {last_err}")
 
+    @staticmethod
+    def _carry(new: dict, prev: dict | None) -> dict:
+        """Keep the name/thought of an earlier turn when a Reflexion or debug reply omits them."""
+        if prev:
+            new["name"] = new["name"] or prev["name"]
+            new["thought"] = new["thought"] or prev["thought"]
+        return new
+
     def develop(self, base_prompt: str, cand_id: str, generation: int, sample: int,
                 evaluate: Callable[[str], EvalOutcome]) -> tuple[Candidate, EvalOutcome | None]:
         """Run the full ADAS step for one offspring. `evaluate(code)` scores it on the screening set."""
@@ -41,7 +49,8 @@ class MetaAgent:
             rounds = int(self.scfg.get("reflexion_rounds", 2))
             for i, reflexion in enumerate([REFLEXION_1, REFLEXION_2][:rounds]):
                 messages = messages + [{"role": "assistant", "content": raw}, {"role": "user", "content": reflexion}]
-                proposal, raw = self._ask(messages, sample + 1000 * (i + 1))
+                new, raw = self._ask(messages, sample + 1000 * (i + 1))
+                proposal = self._carry(new, proposal)
         except (LLMError, ProposalParseError) as exc:
             cand.status, cand.error = "failed", f"meta-agent failure: {exc}"
             log.warning("[%s] %s", cand_id, cand.error)
@@ -50,7 +59,9 @@ class MetaAgent:
         outcome = None
         debug_max = int(self.scfg.get("debug_max", 3))
         for attempt in range(debug_max + 1):
-            cand.name, cand.thought, cand.code = proposal["name"], proposal["thought"], proposal["code"]
+            cand.name = proposal["name"] or f"guard_{cand_id}"
+            cand.thought = proposal["thought"] or proposal.get("notes", "")
+            cand.code = proposal["code"]
             outcome = evaluate(cand.code)
             if outcome.ok:
                 break
@@ -62,7 +73,8 @@ class MetaAgent:
             messages = messages + [{"role": "assistant", "content": raw},
                                    {"role": "user", "content": debug_prompt(outcome.error or "unknown error", outcome.results)}]
             try:
-                proposal, raw = self._ask(messages, sample + 5000 + attempt)
+                new, raw = self._ask(messages, sample + 5000 + attempt)
+                proposal = self._carry(new, proposal)
             except (LLMError, ProposalParseError) as exc:
                 outcome = EvalOutcome(ok=False, error=f"meta-agent failure while debugging: {exc}")
                 break

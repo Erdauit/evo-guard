@@ -27,7 +27,34 @@ def test_parse_proposal_tags_and_fallback():
     assert p["name"] == "my_guard" and p["code"].startswith("def guard") and p["thought"] == "idea"
     p2 = parse_proposal("Sure!\n```python\ndef guard(prompt, T):\n    return 'block'\n```")
     assert "return 'block'" in p2["code"]
+    assert p2["name"] == "" and p2["thought"] == "" and p2["notes"] == "Sure!"
+
+
+def test_reflexion_reply_without_tags_keeps_name_and_thought():
+    from evoguard.evolution.meta_agent import MetaAgent
+
+    first = parse_proposal("<thought>idea</thought><name>cascade</name><code>def guard(prompt, T):\n  pass\n</code>")
+    second = parse_proposal("**Reflection:** tightened thresholds.\n```python\ndef guard(prompt, T):\n  pass\n```")
+    merged = MetaAgent._carry(second, first)
+    assert merged["name"] == "cascade" and merged["thought"] == "idea"
+    renamed = MetaAgent._carry(parse_proposal("<name>v2</name><code>def guard(prompt, T):\n  pass\n</code>"), first)
+    assert renamed["name"] == "v2" and renamed["thought"] == "idea"
 
 
 def test_parse_lessons():
     assert parse_lessons("<lessons>\n- one lesson\n- two lesson\n</lessons>", 5) == ["one lesson", "two lesson"]
+
+
+def test_error_memory_render_is_order_independent():
+    """The meta-agent prompt must not depend on result order or hash seeds (reproducibility + LLM cache hits)."""
+    from evoguard.evolution.archive import Candidate
+    from evoguard.evolution.knowledge import Knowledge
+
+    exs = {f"x{i}": {"label": i % 2, "source": "s", "category": f"c{i % 3}", "text": f"prompt {i}"} for i in range(12)}
+    results = [{"id": k, "label": v["label"], "decision": 1 - v["label"]} for k, v in exs.items()]
+    renders = []
+    for res in (results, results[::-1]):
+        k = Knowledge({"enabled": True, "error_memory": True, "lessons": False, "fp_examples": 3, "fn_examples": 3})
+        k.update_error_memory(1, Candidate(id="g00", generation=0, name="n", thought="", code=""), res, exs)
+        renders.append(k.render())
+    assert renders[0] == renders[1] and "prompt" in renders[0]

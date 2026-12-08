@@ -1,19 +1,24 @@
 # Free, local guard models: LLM judge AND Llama Guard via Ollama; only the meta-agent uses the API.
 #   ollama pull llama-guard3:8b
-#   ollama pull qwen2.5:3b          # 1.9 GB: fits next to Llama Guard 3 8B on an 8 GB GPU
-# With >= 12 GB VRAM use qwen2.5:7b (better judge). If both models do not fit, Ollama swaps them per
-# request (very slow): run `python -m evoguard baselines -c configs/local.yaml` first to cache Llama Guard.
+#   ollama pull qwen2.5:3b
+# On an 8 GB GPU (with the desktop using ~1.5 GB) Llama Guard 3 8B (5.1 GB) and the judge (1.9 GB) do not fit
+# together. Ollama then reloads them on every prompt of a guard that uses both (~10x slower), and in our runs its
+# scheduler once deadlocked for 30 minutes. `num_gpu: 16` puts only 16 of the judge's 36 layers on the GPU, so both
+# stay loaded (measured: 8 Llama Guard + judge pairs in 4.4 s instead of 48 s). With >= 12 GB VRAM remove it
+# and consider qwen2.5:7b as a stronger judge.
+# Use 127.0.0.1, not localhost: on Windows every new connection to "localhost" first tries IPv6 and costs ~2 s.
 inherit: default.yaml
 run_name: local
 
 llm:
   guard:
     provider: ollama
-    base_url: http://localhost:11434
+    base_url: http://127.0.0.1:11434
     model: qwen2.5:3b
     temperature: 0.0
     max_tokens: 300
     num_ctx: 4096
+    num_gpu: 16      # partial GPU offload: keeps the judge resident next to Llama Guard (see above)
     price_in: 0.0
     price_out: 0.0
 

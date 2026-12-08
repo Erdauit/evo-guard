@@ -73,7 +73,7 @@ DEFAULTS: dict[str, Any] = {
         },
         "llama_guard": {
             "provider": "ollama",
-            "base_url": "http://localhost:11434",
+            "base_url": "http://127.0.0.1:11434",
             "model": "llama-guard3:8b",
             "max_tokens": 24,
             "num_ctx": 4096,
