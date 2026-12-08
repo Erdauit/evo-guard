@@ -1,0 +1,13 @@
+# Claude as the meta-agent (pip install anthropic; ANTHROPIC_API_KEY in .env). Guards stay local (Ollama).
+inherit: default.yaml
+run_name: claude_meta
+
+llm:
+  meta:
+    provider: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+    model: claude-sonnet-5-5
+    temperature: 1.0
+    max_tokens: 8000
+    price_in: 3.0
+    price_out: 15.0

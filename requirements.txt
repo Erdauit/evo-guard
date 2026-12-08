@@ -1,0 +1,21 @@
+# Core (CPU-only is enough for the whole pipeline)
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.3
+pyyaml>=6.0
+requests>=2.31
+openai>=1.30
+matplotlib>=3.7
+pytest>=7
+
+# Demo app (python -m streamlit run app/demo.py)
+streamlit>=1.30
+
+# Optional: Claude as meta-agent / judge
+# anthropic>=0.40
+
+# Optional: run Llama Guard / WildGuard in-process with HF transformers (GPU recommended)
+# torch
+# transformers>=4.43
+# accelerate
+# bitsandbytes

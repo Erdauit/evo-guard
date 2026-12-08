@@ -1,0 +1,5 @@
+# W13 ablation: no generational knowledge (no error memory, no lessons)
+inherit: ../default.yaml
+run_name: abl_no_knowledge
+knowledge:
+  enabled: false

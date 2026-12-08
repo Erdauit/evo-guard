@@ -1,0 +1,36 @@
+# Fully offline smoke test: toy data + deterministic mock models. Numbers are meaningless.
+#   python -m evoguard prepare-data -c configs/mock.yaml
+#   python -m evoguard evolve -c configs/mock.yaml --seeds 0 1
+#   python -m evoguard evaluate -c configs/mock.yaml --run runs/mock
+#   python -m evoguard report -c configs/mock.yaml --runs runs/mock
+run_name: mock
+
+paths:
+  processed_dir: data/processed_toy
+  artifacts_dir: artifacts/toy
+  cache_path: .cache/mock_cache.sqlite
+
+data:
+  sources: [toy]
+  split: {train: 0.4, dev: 0.3, test: 0.3}
+  dev_max: null
+
+llm:
+  meta: {provider: mock, model: mock-meta}
+  analyst: {provider: mock, model: mock-meta}
+  guard: {provider: mock, model: mock-judge, noise: 0.1}
+  llama_guard: {provider: mock, model: mock-llama-guard, noise: 0.15}
+  wildguard: {provider: mock, model: mock-wildguard, noise: 0.15}
+
+tools:
+  llama_guard: true
+  wildguard: true
+
+search:
+  generations: 4
+  candidates_per_generation: 3
+  screen_size: 0
+
+sandbox:
+  workers: 4
+  timeout_total: 300

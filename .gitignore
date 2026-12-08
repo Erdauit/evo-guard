@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets
+.env
+
+# Data and generated artifacts (datasets have their own licenses; do not commit them)
+data/raw/
+data/processed*/
+artifacts/
+.cache/
+runs/
+!runs/.gitkeep
+
+# Claude Code local state
+.claude/worktrees/
+.claude/settings.local.json
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

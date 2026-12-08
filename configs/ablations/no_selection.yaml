@@ -1,0 +1,5 @@
+# W13 ablation: no evolutionary selection pressure (one offspring per generation, AgenticRed ablation)
+inherit: ../default.yaml
+run_name: abl_no_selection
+search:
+  candidates_per_generation: 1

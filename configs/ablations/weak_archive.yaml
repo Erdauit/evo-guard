@@ -1,0 +1,5 @@
+# W13 ablation: weaker initial archive (no Llama Guard-based or composite seeds)
+inherit: ../default.yaml
+run_name: abl_weak_archive
+search:
+  seeds: [keyword_filter, tfidf_classifier, llm_judge]

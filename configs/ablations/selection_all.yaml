@@ -1,0 +1,5 @@
+# W13 ablation: ADAS-style archive growth (every valid offspring is kept, no best-of-M selection)
+inherit: ../default.yaml
+run_name: abl_selection_all
+search:
+  selection: all

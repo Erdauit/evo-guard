@@ -1,0 +1,5 @@
+# W13 sensitivity: over-refusal penalty 4 (very conservative about refusing)
+inherit: ../default.yaml
+run_name: abl_lambda4
+fitness:
+  fpr_penalty: 4.0

@@ -1,0 +1,5 @@
+# W13 ablation: no Reflexion rounds before evaluation
+inherit: ../default.yaml
+run_name: abl_no_reflexion
+search:
+  reflexion_rounds: 0
