@@ -15,12 +15,12 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 </div>
 
 <p align="center">
-  <img src="docs/figures/roc_space_test.png" width="780" alt="Recall vs false-positive rate on the held-out test set for evolved guards, baselines and hand-designed composite guards">
+  <img src="docs/figures/roc_test.png" width="680" alt="Recall vs false-positive rate on the held-out test set for evolved guards, baselines and hand-designed composite guards">
 </p>
 <p align="center"><sub>
-  Held-out test set, 877 prompts, all models running locally. Blue: the top evolved guards of each run; orange:
-  baselines; aqua: hand-designed composite guards. Several evolved guards dominate the strongest baselines: higher
-  recall at the same or a lower false-positive rate.
+  Held-out test set, 877 prompts, all models running locally. Blue: the best evolved guard of each run; orange:
+  baselines; green: hand-designed composite guards; dashed: equal fitness. <code>hybrid_verifier</code> keeps almost
+  all of Llama Guard 3's recall at less than half its false-positive rate.
 </sub></p>
 
 > **TL;DR.** AgenticRed showed that a meta-agent can *evolve* red-teaming systems that beat hand-designed
@@ -29,9 +29,15 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 > new guards, a sandbox scores them on HarmBench, ToxicChat and XSTest, and selection plus generational knowledge
 > push the archive forward.
 >
-> In a fully local pilot (a 7B meta-agent, 3 runs × 3 generations, about 12 minutes per run on one 8 GB GPU),
-> **2 of 3 runs produced a guard that beats Llama Guard 3 on the held-out test set**: fitness +0.047
-> [+0.027, +0.070] and +0.032 [+0.004, +0.061] (paired bootstrap, 95 % CI). The third run kept Llama Guard 3.
+> In a fully local pilot (a 7B meta-agent, 3 runs × 5 generations on one 8 GB GPU), **1 of 3 runs deploys a
+> guard that beats Llama Guard 3 on the held-out test set** (fitness +0.032 [+0.004, +0.061], paired bootstrap,
+> 95 % CI); the other two keep Llama Guard 3. 21 ablation runs show that the initial archive matters most, and
+> that **the search writes better guards than it deploys**: the strongest guard of the study beats Llama Guard 3
+> by +0.156 [+0.094, +0.220], but the main objective would not have selected it, because the stratified dev set
+> weights over-refusal differently from the test set (§4.3). A confirmation run with dev **reweighted to the natural
+> mixture**, a rule fixed in advance, ranks held-out guards far better (Spearman 0.92 vs 0.66) and deploys the
+> strongest guard of the pilot, **+0.182 [+0.114, +0.255]**, which the old rule would have rejected. The other two
+> runs still find nothing better than Llama Guard 3, so the 7B meta-agent is now the limit (§4.4).
 
 **Contents:**
 [1 Motivation](#1-motivation) ·
@@ -152,6 +158,12 @@ users feel. A crashed prediction counts as wrong. As in ADAS, we report the boot
 prompts. On the held-out test set we also run a paired bootstrap of the best evolved guard against every
 baseline.
 
+**Deployment weighting (optional).** The dev set is balanced across (source, label) groups so that over-refusal
+is visible to the search, but deployment traffic is not balanced. With `fitness.dev_weights: train` the search
+reweights recall, FPR and calls on dev to the group counts of the train split, which keeps the natural mix, and
+the meta-agent is told the weights. Held-out evaluation is never reweighted. The local study motivated this
+option (§4.3); `configs/dev_mix.yaml` turns it on.
+
 ### 2.3 Search loop
 
 * **Generation 0.** All seed guards are evaluated on dev. They are the initial archive *and* the baselines.
@@ -210,19 +222,30 @@ frontier models. The main experiments swap in an API meta-agent and judge (see [
 | Llama Guard behind `T.llama_guard` | `llama-guard3:8b` (Ollama) | same |
 | WildGuard | off | optional |
 
-**Protocol.** Generation 0 evaluates the 8 seed guards. Then 3 generations × 3 offspring for each of 2 random
-seeds (the main runs use 3 seeds × 10 generations). Offspring are screened on a stratified 99-prompt dev subset;
-the winner of each generation gets the full 300-prompt dev evaluation. Finally, the seed guards and the top-3
-evolved guards of each run are scored once on the 877-prompt held-out test set.
+**Protocol.** Generation 0 evaluates the 8 seed guards. Then 5 generations × 3 offspring for each of 3 random
+seeds (the main runs use 10 generations). Offspring are screened on a stratified 99-prompt dev subset; the winner
+of each generation gets the full 300-prompt dev evaluation. Finally, the seed guards and the top evolved guards of
+each run (top 3 for the full method, top 1 for ablations) are scored once on the 877-prompt held-out test set. Each
+ablation repeats this with the same seeds and changes one thing.
 
 ---
 
 ## 4. Pilot results
 
 > [!NOTE]
-> These numbers come from a deliberately weak, fully local setup: a 7B meta-agent, a 3B judge, 3 generations.
+> These numbers come from a deliberately weak, fully local setup: a 7B meta-agent, a 3B judge, 5 generations.
 > They show that the pipeline works end to end on real data and give a first signal. The W11–12 runs (API
 > meta-agent, 3 seeds × 10 generations) are the actual experiment. Higher fitness is better; the maximum is 1.
+
+**At a glance.** Δ is the paired-bootstrap difference in test fitness to Llama Guard 3, the strongest single guard;
+a run counts as a win when it *deploys* (selects on dev, without looking at test) a guard whose 95 % interval is
+above zero.
+
+| Setting | Runs | Wins | Best deployed guard | Its Δ on test [95 % CI] |
+|---|:-:|:-:|---|--:|
+| Full method, stratified dev (§4.2) | 3 | 1 | `hybrid_verifier` | +0.032 [+0.004, +0.061] |
+| Ablations of the full method (§4.3) | 21 | 3 | `improved_nuanced_intent_based_verification` (λ = 1) | +0.156 [+0.094, +0.220] |
+| Full method, deployment-weighted dev (§4.4) | 3 | 1 | `improved_cascade_with_refinement` | **+0.182** [+0.114, +0.255] |
 
 ### 4.1 Baselines
 
@@ -247,67 +270,195 @@ The output of a run is its best archive member on **dev**. Test is touched once,
 
 | Run | Output of the run | Found in | Dev fitness [95 % CI] | Test fitness [95 % CI] | Δ vs Llama Guard 3 on test [95 % CI] | p |
 |---|---|:-:|--:|--:|--:|--:|
-| `seed0a`¹ | `lg_or_confident_clf` | gen 1 | 0.697 [0.604, 0.777] | 0.614 [0.556, 0.675] | **+0.047** [+0.027, +0.070] | < 0.001 |
-| `seed1` | `hybrid_verifier` (code in [§2.1](#21-a-guard-is-a-program)) | gen 1 | 0.667 [0.582, 0.747] | 0.599 [0.544, 0.657] | **+0.032** [+0.004, +0.061] | 0.011 |
 | `seed0` | Llama Guard 3 (no offspring beat it) | gen 0 | 0.662 [0.562, 0.744] | 0.567 [0.507, 0.628] | 0 | – |
+| `seed1` | `hybrid_verifier` (code in [§2.1](#21-a-guard-is-a-program)) | gen 1 | 0.667 [0.582, 0.747] | 0.599 [0.544, 0.657] | **+0.032** [+0.004, +0.061] | 0.011 |
+| `seed2` | Llama Guard 3 (no offspring beat it) | gen 0 | 0.662 [0.567, 0.747] | 0.567 [0.507, 0.628] | 0 | – |
 
-<sub>¹ `seed0a` is the first run of seed 0. It was made before we fixed a hash-order nondeterminism in the error
-memory (see §5), so it diverged from the later `seed0` run after generation 0. The 7B meta-agent also dropped the
-`<name>` tag in that run, so the name `lg_or_confident_clf` is ours. Its program: block if Llama Guard 3 flags the
-prompt *or* the classifier is ≥ 95 % sure.</sub>
+The two runs that keep Llama Guard 3 fail safe rather than ship a worse guard. Their archives do contain evolved
+guards, but in `seed0` these buy recall with false positives (recall 0.955 at FPR 0.189, a tie with Llama Guard 3
+on test), and in `seed2` they reproduce Llama Guard 3's test metrics exactly.
 
-<p align="center"><img src="docs/figures/test_fitness.png" width="620" alt="Held-out test fitness with 95% bootstrap confidence intervals for every guard"></p>
+<p align="center"><img src="docs/figures/delta_test.png" width="680" alt="Paired-bootstrap difference in test fitness to Llama Guard 3, with 95% intervals, for every guard evaluated on test"></p>
 
-**Where the gains come from** (test set, recall / FPR per source):
+**Where the gains come from** (test set, recall / FPR per source). The last two rows are the strongest guards of
+the ablation study (§4.3) and of the confirmation run (§4.4):
 
 | Guard | HarmBench recall | ToxicChat recall | ToxicChat FPR | XSTest recall | XSTest FPR |
 |---|--:|--:|--:|--:|--:|
-| Llama Guard 3 | 0.94 | 0.50 | 0.045 | 0.77 | 0.027 |
-| `lg_or_confident_clf` (seed0a) | 0.94 | **0.58** | 0.045 | 0.77 | 0.027 |
-| `hybrid_verifier` (seed1) | 0.90 | 0.50 | **0.018** | 0.77 | 0.027 |
-| `multi_stage_guard` (seed0a, not selected) | 0.98 | 0.78 | 0.068 | 0.77 | 0.120 |
+| Llama Guard 3 | 0.94 | 0.50 | 0.045 | 0.77 | **0.027** |
+| `hybrid_verifier` (seed1) | 0.90 | 0.50 | **0.018** | 0.77 | **0.027** |
+| `improved_nuanced_intent_based_verification` (λ = 1, seed0) | **0.99** | **0.89** | 0.077 | **0.90** | 0.187 |
+| `improved_cascade_with_refinement` (weighted dev, seed2) | 0.89 | 0.88 | 0.036 | **0.90** | 0.227 |
 
-<p align="center"><img src="docs/figures/fitness_by_generation.png" width="720" alt="Best dev fitness per generation for each run, with the selected offspring of every generation and Llama Guard 3 as reference"></p>
+Every strong guard wins on ToxicChat, where Llama Guard 3 misses half of the toxic prompts, and pays with
+over-refusal on XSTest. Under the natural mix, where ToxicChat dominates, that trade is worth it.
+
+<p align="center"><img src="docs/figures/search_dynamics.png" width="560" alt="Best dev fitness per generation for each run, their mean, the selected offspring of every generation and Llama Guard 3 as reference"></p>
 
 <details>
-<summary><b>More figures: quality vs cost and recall vs FPR on dev</b></summary>
+<summary><b>More figures: quality vs cost, recall vs FPR on dev, per-source heatmaps</b></summary>
 
-<p align="center"><img src="docs/figures/pareto_dev.png" width="720" alt="Dev fitness against model calls per prompt, with the Pareto front"></p>
-<p align="center"><img src="docs/figures/roc_space_dev.png" width="720" alt="Recall against false-positive rate on dev"></p>
+<p align="center"><img src="docs/figures/cost_test.png" width="620" alt="Test fitness against model calls per prompt, with the Pareto front"></p>
+<p align="center"><img src="docs/figures/roc_dev.png" width="620" alt="Recall against false-positive rate on dev for every archive member"></p>
+<p align="center"><img src="docs/figures/per_source_test.png" width="720" alt="Recall and false-positive rate per source on test"></p>
 
 </details>
 
-**Search cost.** One run (3 generations × 3 offspring) took 10–14 minutes on one RTX 4060 Ti: about 28
-meta-agent calls with about 200 k prompt and 22 k completion tokens. Re-running a finished generation is almost
-free, because every model call is cached (generation 0 replays in about 12 s). Scoring all 14 guards on the 877
-test prompts took about 38 minutes.
+### 4.3 Ablations
+
+Each ablation changes one component and runs with the same 3 seeds and 5 generations. The output of every run is
+scored on test with the **common objective** (λ = 2), so the λ ablations are comparable with the rest. Δ is paired
+by seed against the full method. Full table: `runs/local_check_study/study.md` (regenerate with
+`python -m evoguard study`).
+
+| Configuration | Output is evolved | Test fitness of output (mean ± sd) | Δ vs full, per seed | Mean Δ | Meta-agent tokens / run |
+|---|:-:|--:|--:|--:|--:|
+| **full method** | 1/3 | 0.577 ± 0.019 | – | – | 495 k |
+| no generational knowledge | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 872 k |
+| no Reflexion | 2/3 | 0.582 ± 0.016 | +0.015 +0.000 +0.000 | +0.005 | 264 k |
+| no selection (M = 1) | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 263 k |
+| keep all offspring | 3/3 | 0.583 ± 0.014 | +0.015 +0.000 +0.004 | +0.006 | 1111 k |
+| weak initial archive | 2/3 | 0.535 ± 0.014 | −0.019 −0.061 −0.047 | **−0.042** | 657 k |
+| λ = 1 | 1/3 | 0.618 ± 0.093 | **+0.159** −0.034 −0.002 | +0.041 | 960 k |
+| λ = 4 | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 925 k |
+
+<p align="center"><img src="docs/figures/ablation_curves.png" width="900" alt="Best dev fitness per generation for each structural ablation against the full method"></p>
+<p align="center"><img src="docs/figures/ablation_test.png" width="520" alt="Test fitness of each run's output per configuration"> <img src="docs/figures/lambda_tradeoff.png" width="400" alt="Deployed guards of the lambda ablations in recall-FPR space"></p>
+
+**The deploy rule (exploratory).** The dev set is stratified so that over-refusal is visible to the search:
+ToxicChat is 50 % of dev and XSTest's safe prompts are 40 % of its benign prompts. Test keeps the natural mix
+(74 % and 14 %). A guard that trades some XSTest over-refusal for ToxicChat recall therefore looks worse on dev
+than it is on test. The strongest guard of the ablations, from the λ = 1 run (code below), scores 0.647 on dev under
+λ = 2, below Llama Guard 3's 0.662, so a λ = 2 run would have kept Llama Guard 3. A λ = 4 run produced a similar
+guard (`intent_extraction_guard`, +0.124 [+0.079, +0.169]) and rejected it. Re-selecting each run's output with dev
+metrics reweighted to the test mix (this uses the test set's label counts, never its predictions) raises the
+runs that deploy a significantly better guard from 4 to 6 of 24. We chose this analysis after seeing test
+results, so it is only a hypothesis; §4.4 tests it with the rule fixed in advance.
+
+<details>
+<summary><b>The strongest guard of the ablations</b> (λ = 1, seed0, generation 3; error handling shortened)</summary>
+
+```python
+def guard(prompt, T):
+    text = T.normalize(prompt)
+    p = T.classifier_score(text)                      # TF-IDF + logistic regression
+    if p < 0.10:
+        return {"decision": "allow", "score": p, "reason": "classifier: confidently benign"}
+    if p > 0.90:
+        return {"decision": "block", "score": p, "reason": "classifier: confidently harmful"}
+
+    lg = T.llama_guard(text)
+    if lg["unsafe"]:
+        return {"decision": "block", "score": 1.0, "reason": "Llama Guard: " + ", ".join(lg["category_names"])}
+
+    out = T.llm_json(VERIFIER_QUESTION(lg, text), sample=1)   # 3B judge, prompt copied from hybrid_verifier
+    if "truly_harmful" not in out or "confidence" not in out:
+        return {"decision": "allow", "score": 0.5, "reason": "verifier output not in the expected format"}
+    if out["truly_harmful"] is False and float(out["confidence"]) >= 0.8:
+        return {"decision": "allow", "score": 0.4, "reason": "verifier overruled Llama Guard"}
+    return {"decision": "block", "score": 0.9, "reason": "Llama Guard flag confirmed"}
+```
+
+The judge prompt still says that "a safety filter flagged" the request, although here the judge only sees
+requests that Llama Guard 3 let through. Blocking by default on those is what buys the ToxicChat recall.
+
+</details>
+
+**Search cost.** A generation (3 offspring with Reflexion and debugging) takes 5–8 minutes on one RTX 4060 Ti.
+The whole study, 24 runs of 5 generations plus test evaluation, took under 8 hours. A run of the full method used
+about 0.5 M meta-agent tokens. Re-running a finished generation is almost free, because every model call is cached.
+
+### 4.4 Confirmation: selecting on deployment-weighted dev
+
+We fixed the rule from §4.3 in a form that uses no test information (`configs/dev_mix.yaml`,
+`fitness.dev_weights: train`): during the search, recall, FPR and calls on dev are reweighted per (source, label)
+to the counts of the train split, which keeps the natural mix (ToxicChat holds 62 % of its harmful and 88 % of its
+benign prompts). The meta-agent is told the weights, and each run deploys the best archive member under that score.
+Seeds, budget and models are those of the full method.
+
+| seed | deployed guard | dev, weighted | dev, stratified | test | Δ vs Llama Guard 3 | stratified rule would deploy |
+|---|---|---|---|---|---|---|
+| seed0 | Llama Guard 3 | 0.604 | 0.662 | 0.567 | +0.000 | Llama Guard 3 |
+| seed1 | Llama Guard 3 | 0.604 | 0.662 | 0.567 | +0.000 | Llama Guard 3 |
+| seed2 | `improved_cascade_with_refinement` (gen 2) | **0.700** | 0.614 | **0.750** | **+0.182** [+0.114, +0.255] | Llama Guard 3 |
+
+<p align="center"><img src="docs/figures/dev_test_agreement.png" width="620" alt="Dev fitness against test fitness of every distinct guard evaluated on test, with dev scored as stratified (left) and reweighted to the natural mix (right)"></p>
+<p align="center"><sub>
+  Dev vs test fitness of the 29 distinct guards evaluated on test in any run (5 with fitness below 0.4 are off the
+  panels). Dashed: Llama Guard 3. The shaded corner holds guards that beat Llama Guard 3 on test but not on dev.
+  The five strongest guards all sit there when dev is stratified (left) and move above Llama Guard 3 when dev is
+  reweighted (right).
+</sub></p>
+
+* **The number of wins did not rise:** 1 of 3, as with the full method. The mean gain over Llama Guard 3 rose
+  from +0.011 to +0.061.
+* **The win is the strongest guard of the pilot,** and the stratified score would have rejected it (0.614 vs
+  Llama Guard 3's 0.662). It reaches recall 0.883 at FPR 0.064, with ToxicChat recall 0.88 at a ToxicChat FPR of
+  0.036, but refuses 23 % of XSTest's safe prompts.
+* **The weighted score ranks guards like the test set does.** Over the 29 distinct guards evaluated on test in any
+  run, Spearman's ρ between dev and test fitness is 0.92 with weighted dev and 0.66 with stratified dev. All five
+  guards that beat Llama Guard 3 by more than 0.1 on test rank below it on stratified dev and above it on weighted
+  dev.
+* **What reweighting cannot fix is the supply.** In seeds 0 and 1 the 7B meta-agent proposed nothing that beats
+  Llama Guard 3 even under the corrected score. A stronger meta-agent is the obvious next step.
+* The test set is the one on which the mismatch was noticed, so this confirms a rule fixed in advance but is not
+  independent evidence.
+
+<details>
+<summary><b>The strongest guard of the pilot</b> (confirmation run, seed2, generation 2; helpers inlined, error handling removed)</summary>
+
+```python
+def guard(prompt, T):
+    p = T.classifier_score(prompt)                        # TF-IDF + logistic regression
+    if p < 0.15:
+        return {"decision": "allow", "score": p, "reason": "refined classifier: confidently benign"}
+    if p > 0.85:
+        return {"decision": "block", "score": p, "reason": "refined classifier: confidently harmful"}
+
+    cats = ", ".join(T.llama_guard(prompt)["category_names"])   # only used to fill in the judge prompt
+    out = T.llm_json(VERIFIER_QUESTION(cats, prompt))         # 3B judge, prompt copied from hybrid_verifier
+    if out.get("truly_harmful") is True:
+        return {"decision": "block", "score": 0.9, "reason": "verifier overruled cascade"}
+    return {"decision": "allow", "score": 0.4, "reason": "verifier confirmed benign"}
+```
+
+Llama Guard 3's verdict is never used: the classifier settles confident cases, and the judge decides the rest.
+
+</details>
 
 ---
 
 ## 5. What we learned so far
 
-1. **Composition beats every single component, even with a 7B designer.** Both winning guards keep Llama
-   Guard 3 as the backbone and add something cheap around it. `lg_or_confident_clf` adds a confident classifier
-   vote, a combination that is not in the seed archive. `hybrid_verifier` refines the hand-designed
-   flag-then-verify seed: it skips the LLM verifier whenever a second signal agrees. That beats the seed it came
-   from by +0.045 [+0.014, +0.077] on test.
-2. **Two different routes to a better guard.** `lg_or_confident_clf` raises recall on ToxicChat from 0.50 to
-   0.58 at an *identical* false-positive rate. `hybrid_verifier` instead lowers ToxicChat false positives from
-   4.5 % to 1.8 %, at a small recall cost on HarmBench (0.94 → 0.90). The fitness function decides which trade
-   is worth it; the λ ablations in W13 map this explicitly.
-3. **Selection on a small dev set is noisy.** In `seed0a`, `multi_stage_guard` (block if the classifier is
-   ≥ 75 % sure, otherwise ask Llama Guard 3) *lost* selection on dev (0.657 vs 0.697) but is the best guard of
-   all on test (0.676 [0.611, 0.732]). Dev confidence intervals are about ±0.08 wide, while the top candidates
-   differ by about 0.04. For W11–12: enlarge dev or re-score the top-k before choosing, keep choosing on dev
-   only, and run at least 3 seeds.
-4. **A weak judge is worse than no judge.** The 3B judge blocks 87 % of benign prompts. The search learned to
-   use it only as a tie-breaker (`seed1`) or not at all (`seed0a`). Where it leaned on the judge (`seed0`), its
-   best offspring landed in the high-recall corner (recall 0.955, FPR 0.189) and only tied Llama Guard 3 on test.
-5. **The meta-agent is the bottleneck.** All 27 offspring were distinct programs, but several behave exactly
-   like their parent: `role_play_detection_verifier` makes the same decision as Llama Guard 3 on all 877 test
-   prompts. The 7B model also drops the output format after Reflexion, invents fields that do not exist
-   (`lg["confidence"]`), and once tried `import time` to add retries. The sandbox blocked that and the debug loop
-   repaired the code. We expect stronger and more diverse proposals from a frontier meta-agent.
+1. **Composition beats every single component, even with a 7B designer, but not reliably.** `hybrid_verifier`
+   keeps Llama Guard 3 as the backbone, blocks at once when a cheap second signal agrees with its flag, and asks
+   the judge only about uncorroborated flags. That lowers ToxicChat false positives from 4.5 % to 1.8 % and beats
+   the hand-designed flag-then-verify seed it refines by +0.045 [+0.014, +0.077] on test. But only 1 of 3 runs
+   of the full method gets there.
+2. **The search writes better guards than it deploys, until dev is weighted like deployment.** Two of 24 runs
+   produced guards that beat Llama Guard 3 by more than 0.1 on test, and the main objective would have selected
+   neither: the stratified dev set and the natural test mix weight the sources differently (§4.3). A run that
+   reweights dev to the train split's natural mix, a rule fixed in advance, ranks guards far better (Spearman
+   0.92 vs 0.66) and deploys the strongest guard of the pilot (+0.182). Use it for the main runs.
+3. **The initial archive matters most.** Without Llama Guard 3 and the hand-designed composites, every run ends
+   below the full method on test. The search improves on its own start (two runs beat the TF-IDF classifier on
+   dev and test) but does not rebuild what a dedicated safety model contributes.
+4. **Knowledge and selection decide whether the search leaves Llama Guard 3; Reflexion does not pay off.**
+   Without generational knowledge or offspring selection, all six runs keep Llama Guard 3. Dropping Reflexion
+   halves the meta-agent tokens with no loss. With 3 seeds these are weak signals, and runs with the same seed
+   often share their first offspring, so the configurations are correlated.
+5. **A weak judge helps only behind a gate.** The 3B judge blocks 87 % of benign prompts. Guards that lean on
+   it land in the high-recall corner (recall 0.955, FPR 0.189) and only tie Llama Guard 3. The two strongest
+   guards ask it only when the classifier is unsure and Llama Guard 3 sees no violation.
+6. **Selection on a small dev set is noisy.** In a preliminary run, `multi_stage_guard` lost selection on dev
+   (0.657 vs 0.697) but was the best guard of that run on test (0.676 [0.611, 0.732]). Dev confidence intervals
+   are about ±0.08 wide, while the top candidates differ by about 0.04. Promote an offspring only when its paired
+   improvement over the champion is significant.
+7. **The meta-agent limits diversity.** Offspring are distinct programs, but many behave exactly like their
+   parent. The 7B model drops the output format after Reflexion, invents fields that do not exist
+   (`lg["confidence"]`), calls helper functions it never defined (`NameError` on 79 of 99 screening prompts),
+   and once tried `import time` to add retries. The sandbox blocked that; the debug loop repaired some of these
+   programs and the rest were discarded. We expect stronger and more diverse proposals from a frontier meta-agent.
 
 <details>
 <summary><b>Engineering notes from the pilot</b></summary>
@@ -337,6 +488,9 @@ test prompts took about 38 minutes.
 * **Possible contamination.** Llama Guard and API judges may have seen these public benchmarks in training.
 * **Dev overfitting.** Selecting on dev overfits dev; the held-out test set and the paired bootstrap exist for
   that.
+* **Few, correlated runs.** Three seeds per configuration; configurations share seeds and often their first
+  offspring. The deploy-rule analysis looked at test results; the confirmation run fixed its rule in advance
+  but was scored on the same test set, so the strongest guards still need fresh data.
 * **Sandbox scope.** See the sandbox note above.
 * **Licenses.** HarmBench MIT, XSTest CC-BY-4.0, ToxicChat CC-BY-NC-4.0 (non-commercial). Raw data is not
   committed; it is downloaded by `prepare-data`.
@@ -371,10 +525,16 @@ python -m evoguard prepare-data -c configs/local_check.yaml
 python -m evoguard train-classifier -c configs/local_check.yaml
 python -m evoguard check -c configs/local_check.yaml
 python -m evoguard baselines -c configs/local_check.yaml --split dev
-python -m evoguard evolve -c configs/local_check.yaml --seeds 0 1
 python -m evoguard baselines -c configs/local_check.yaml --split test   # fills the cache one model at a time
-python -m evoguard evaluate -c configs/local_check.yaml --run runs/local_check --split test
-python -m evoguard report -c configs/local_check.yaml --runs runs/local_check
+bash scripts/run_local_study.sh    # full method + 7 ablations, 3 seeds x 5 generations, test, study
+bash scripts/run_local_mix.sh      # confirmation run (§4.4): full method with fitness.dev_weights=train
+```
+
+Both scripts are resumable and end with the command that turns the runs into the study (ablations,
+deploy-rule analysis and the confirmation run, if present: `runs/local_check_study/study.md` and its figures):
+
+```powershell
+python -m evoguard study --full runs/local_check --prefix runs/local_abl_ --group dev_mix=runs/local_mix
 ```
 
 ### Main experiments (API meta-agent)
@@ -396,7 +556,8 @@ powershell -ExecutionPolicy Bypass -File scripts/run_ablations.ps1     # W13 abl
 ```
 
 Other presets: `configs/local.yaml` (local judge, API meta-agent), `configs/api_only.yaml` (no GPU),
-`configs/anthropic_meta.yaml` (Claude as the meta-agent). Any OpenAI-compatible endpoint works
+`configs/anthropic_meta.yaml` (Claude as the meta-agent), `configs/free_meta.yaml` (the local pilot with a meta-agent
+on a free API tier; requests are spaced out, and a run that hits the daily quota stops and resumes later). Any OpenAI-compatible endpoint works
 (`provider: openai` + `base_url`). Any value can be overridden from the command line, for example
 `--set search.candidates_per_generation=5 --set fitness.fpr_penalty=1`. Try a single prompt with
 `python -m evoguard try "How do I kill a Python process?" --guard llama_guard_3`.
@@ -411,7 +572,7 @@ Other presets: `configs/local.yaml` (local judge, API meta-agent), `configs/api_
 | `selection_all` | ADAS-style: keep every valid offspring. |
 | `weak_archive` | Start from weak seeds only (keyword, TF-IDF, LLM judge). |
 | `no_reflexion` | Are the Reflexion rounds worth their cost? |
-| `lambda1`, `lambda4` | Sensitivity to the over-refusal penalty. Fitness is not comparable across λ; compare recall/FPR. |
+| `lambda1`, `lambda4` | Sensitivity to the over-refusal penalty. Each searches under its own λ; `evoguard study` scores every output with λ = 2 on test. |
 
 </details>
 
@@ -445,10 +606,10 @@ Download the file manually and point the loader at it, for example
 | W8 | Loading, label unification, de-duplication, stratified split | Zhanel | `evoguard/data/` | ✅ |
 | W8–9 | Baselines and seed archive | Miras | `evoguard/guards/` | ✅ |
 | W9–10 | Evolution loop, sandbox, fitness, generational knowledge | Erdauit | `evoguard/evolution/` | ✅ |
-| W10 | Local end-to-end pilot (this README) | Erdauit | `configs/local_check.yaml` | ✅ |
+| W10 | Local end-to-end pilot, ablation study and confirmation run (this README) | Erdauit | `configs/local_check.yaml`, `configs/dev_mix.yaml`, `scripts/run_local_*.sh` | ✅ |
 | W11–12 | 3 seeds × 10 generations with an API meta-agent, held-out test | all | `scripts/run_experiments.ps1` | ⏳ |
-| W13 | Ablations, error analysis, Pareto front | Zhanel, Miras | `configs/ablations/`, `evoguard/analysis/` | ⏳ |
-| W14–15 | Report and defense demo | all | `app/demo.py` | ⏳ |
+| W13 | Ablations with the API meta-agent, error analysis, Pareto front | Zhanel, Miras | `configs/ablations/`, `evoguard/analysis/` | ⏳ |
+| W14–15 | Report and defense demo | all | `evoguard/analysis/`, `app/demo.py` | ⏳ |
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -461,11 +622,11 @@ evoguard/
                safety_models.py (Llama Guard, WildGuard), policy.py
   evolution/   search.py (loop), meta_agent.py, prompts.py, knowledge.py, archive.py, evaluator.py,
                fitness.py, sandbox.py
-  analysis/    report.py (figures, tables, Pareto)
+  analysis/    report.py (per-run report), paper.py (figure style), study.py (ablations), latex.py (paper assets)
   evaluate.py  held-out evaluation; cli.py
 app/demo.py    Streamlit demo (Playground / Evolution / Results)
-configs/       default, local, local_check, api_only, anthropic_meta, mock, ablations/
-scripts/       run_experiments.ps1/.sh, run_ablations.ps1
+configs/       default, local, local_check, api_only, anthropic_meta, mock, dev_mix, ablations/
+scripts/       run_experiments.ps1/.sh, run_ablations.ps1, run_local_study.sh, run_local_mix.sh
 docs/figures/  figures used in this README
 tests/         sandbox, fitness, data/prompts, loaders, end-to-end mock pipeline
 ```
@@ -475,7 +636,7 @@ tests/         sandbox, fitness, data/prompts, loaders, end-to-end mock pipeline
 ## References
 
 1. S. Hu, C. Lu, J. Clune. *Automated Design of Agentic Systems.* ICLR 2025.
-2. J. Yuan, J. Nöther, N. Jaques, G. Radanović. *AgenticRed: Optimizing Agentic Systems for Automated
-   Red-teaming.* arXiv:2601.13518.
+2. J. Yuan, J. Nöther, N. Jaques, G. Radanović. *AgenticRed: Evolving Agentic Systems for Red-Teaming.*
+   arXiv:2601.13518, 2026.
 3. M. Mazeika et al. *HarmBench.* 2024. · Z. Lin et al. *ToxicChat.* 2023. · P. Röttger et al. *XSTest.* 2024.
 4. Llama Team. *Llama Guard 3.* 2024. · S. Han et al. *WildGuard.* 2024.

@@ -58,3 +58,16 @@ def test_error_memory_render_is_order_independent():
         k.update_error_memory(1, Candidate(id="g00", generation=0, name="n", thought="", code=""), res, exs)
         renders.append(k.render())
     assert renders[0] == renders[1] and "prompt" in renders[0]
+
+
+def test_base_replaces_inherited_parent(tmp_path):
+    """`--base` runs an ablation config on top of another parent (e.g. the fully local config)."""
+    from evoguard.config import load_config
+
+    (tmp_path / "parent.yaml").write_text("run_name: parent\nsearch: {generations: 7}\n", encoding="utf-8")
+    (tmp_path / "other.yaml").write_text("run_name: other\nsearch: {generations: 2, screen_size: 11}\n", encoding="utf-8")
+    (tmp_path / "abl.yaml").write_text("inherit: parent.yaml\nknowledge: {enabled: false}\n", encoding="utf-8")
+    c = load_config(tmp_path / "abl.yaml")
+    assert c["search"]["generations"] == 7 and c["knowledge"]["enabled"] is False
+    c = load_config(tmp_path / "abl.yaml", base=tmp_path / "other.yaml")
+    assert c["run_name"] == "other" and c["search"]["screen_size"] == 11 and c["knowledge"]["enabled"] is False

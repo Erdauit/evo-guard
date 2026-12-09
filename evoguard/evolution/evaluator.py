@@ -37,10 +37,10 @@ def diagnose(results: list[dict], metrics: dict, fcfg: dict) -> str | None:
 
 
 class Evaluator:
-    def __init__(self, cfg: dict, toolkit_spec: dict):
+    def __init__(self, cfg: dict, toolkit_spec: dict, fcfg: dict | None = None):
         self.cfg = cfg
         self.spec = toolkit_spec
-        self.fcfg = cfg["fitness"]
+        self.fcfg = cfg["fitness"] if fcfg is None else fcfg
         self.scfg = cfg["sandbox"]
 
     def run(self, code: str, examples: list[dict], *, check: bool = True, mode: str | None = None) -> EvalOutcome:

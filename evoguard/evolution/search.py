@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import random
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -54,6 +54,24 @@ def stratified_subset(examples: list[dict], n: int, seed: int) -> list[dict]:
     return out
 
 
+def search_fitness_cfg(cfg: dict) -> dict:
+    """The fitness config used during search. `fitness.dev_weights` reweights the balanced dev set to a deployment
+    mixture: "train" = the (source, label) counts of the train split (which keeps the natural mixture), or an explicit
+    {"source/label": count or share} mapping. Held-out evaluation keeps the plain cfg["fitness"]."""
+    fcfg = dict(cfg["fitness"])
+    spec = fcfg.get("dev_weights")
+    if spec in (None, False, "none"):
+        return fcfg
+    if spec == "train":
+        mix = Counter(f"{e['source']}/{int(e['label'])}" for e in load_split(cfg, "train"))
+    elif isinstance(spec, dict):
+        mix = {str(k): float(v) for k, v in spec.items()}
+    else:
+        raise ValueError(f"fitness.dev_weights must be null, 'train' or a mapping, got {spec!r}")
+    fcfg["target_mix"] = {k: float(v) for k, v in sorted(mix.items())}
+    return fcfg
+
+
 def preflight(cfg: dict, toolkit, meta_client: LLMClient | None, log) -> None:
     """Fail fast (before spending money) if a configured model is unreachable."""
     status = toolkit.health_check()
@@ -77,7 +95,7 @@ class Search:
         self.seed = int(cfg.get("seed", 0) if seed is None else seed)
         self.cfg["seed"] = self.seed
         self.scfg = cfg["search"]
-        self.fcfg = cfg["fitness"]
+        self.fcfg = search_fitness_cfg(cfg)
         self.kcfg = cfg["knowledge"]
         self.dir = run_dir_for(cfg, self.seed)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -116,12 +134,14 @@ class Search:
         cache = get_cache(resolve_path(cfg["paths"]["cache_path"]))
         meta_client = LLMClient("meta", cfg["llm"]["meta"], cache=cache)
         analyst = LLMClient("analyst", cfg["llm"]["analyst"], cache=cache)
-        evaluator = Evaluator(cfg, spec)
+        evaluator = Evaluator(cfg, spec, fcfg=self.fcfg)
         examples_by_id = {e["id"]: e for e in dev}
         n_screen = int(self.scfg.get("screen_size") or 0)
         screen = dev if n_screen <= 0 or n_screen >= len(dev) else stratified_subset(dev, n_screen, self.seed)
         log.info("Run %s | seed %d | dev=%d screen=%d | meta=%s", cfg["run_name"], self.seed, len(dev), len(screen),
                  meta_client.describe())
+        if self.fcfg.get("target_mix"):
+            log.info("Dev fitness reweighted to the target mixture %s", self.fcfg["target_mix"])
 
         archive = Archive.load(self.paths["archive"])
         knowledge = Knowledge.load(self.paths["knowledge"], self.kcfg)
@@ -162,7 +182,7 @@ class Search:
             t0 = time.time()
             base_prompt = build_base_prompt(
                 archive=archive, knowledge_text=knowledge.render(), tool_docs=toolkit.tool_docs(),
-                data_description=describe_data(dev), policy=POLICY, fcfg=self.fcfg, scfg=self.scfg,
+                data_description=describe_data(dev, self.fcfg.get("target_mix")), policy=POLICY, fcfg=self.fcfg, scfg=self.scfg,
             )
             self.paths["prompts"].mkdir(parents=True, exist_ok=True)
             (self.paths["prompts"] / f"gen{gen:02d}.md").write_text(base_prompt, encoding="utf-8")
@@ -252,6 +272,7 @@ class Search:
             "best_seed": brief(archive.best(origin="seed")),
             "seeds": [brief(c) for c in archive.entries if c.origin == "seed"],
             "archive_size": len(archive.entries), "usage": GLOBAL_USAGE.snapshot(),
+            "dev_target_mix": self.fcfg.get("target_mix"),
         }
 
 

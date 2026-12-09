@@ -1,0 +1,10 @@
+# Selection on a deployment-weighted dev set (fixed after the local study, before the API runs).
+# The dev set is balanced across (source, label) groups; the train and test splits keep the natural mixture,
+# where ToxicChat dominates and XSTest's benign probes are rare. With dev_weights=train every candidate's recall,
+# FPR and calls on dev are reweighted to the train split's group counts, so the search optimises - and the run
+# outputs - the guard that is best under the deployment mixture. Test is never touched.
+#   python -m evoguard evolve -c configs/dev_mix.yaml --base configs/local_check.yaml --set run_name=local_mix
+inherit: default.yaml
+run_name: main_mix
+fitness:
+  dev_weights: train

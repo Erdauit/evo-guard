@@ -24,6 +24,8 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--config", "-c", default=None, help="YAML config (see configs/)")
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                    help="override any config value, e.g. --set search.generations=5")
+    p.add_argument("--base", default=None, metavar="YAML",
+                   help="replace the config's own `inherit:` parent, e.g. run an ablation on configs/local_check.yaml")
 
 
 def cmd_prepare(cfg, args):
@@ -111,6 +113,39 @@ def cmd_report(cfg, args):
     print(f"Report written to {make_report(root)}")
 
 
+def cmd_study(cfg, args):
+    from .analysis.study import make_study
+
+    full = Path(args.full)
+    full = full if full.is_absolute() else resolve_path(full)
+    ablations = {}
+    if args.prefix:
+        prefix = Path(args.prefix)
+        prefix = prefix if prefix.is_absolute() else resolve_path(prefix)
+        ablations = {d.name[len(prefix.name):]: d for d in sorted(prefix.parent.glob(prefix.name + "*")) if d.is_dir()}
+    for item in args.group or []:
+        name, _, path = item.partition("=")
+        if not name or not path:
+            raise SystemExit(f"--group must look like NAME=PATH, got {item!r}")
+        ablations[name] = Path(path) if Path(path).is_absolute() else resolve_path(path)
+    out = Path(args.out) if args.out else full.parent / f"{full.name}_study"
+    out = out if out.is_absolute() else resolve_path(out)
+    print(f"Ablations found: {', '.join(ablations) or 'none'}")
+    print(f"Study written to {make_study(full, ablations, out)}")
+
+
+def cmd_paper(cfg, args):
+    from .analysis.latex import export_paper_assets
+
+    def _abs(x):
+        x = Path(x)
+        return x if x.is_absolute() else resolve_path(x)
+
+    files = export_paper_assets(_abs(args.runs), _abs(args.out), _abs(args.study) if args.study else None)
+    for f in files:
+        print(f"  {f}")
+
+
 def cmd_try(cfg, args):
     from .evolution.archive import Archive
     from .evolution.sandbox import evaluate_code
@@ -193,6 +228,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--runs", required=True, help="runs/<name>")
     s.set_defaults(fn=cmd_report)
 
+    s = sub.add_parser("study", help="ablation study: full method vs runs/<prefix><ablation>, seed for seed")
+    _common(s)
+    s.add_argument("--full", required=True, help="run group of the full method, e.g. runs/local_check")
+    s.add_argument("--prefix", default=None, help="path prefix of the ablation run groups, e.g. runs/local_abl_")
+    s.add_argument("--group", action="append", help="extra run group NAME=PATH, e.g. dev_mix=runs/local_mix (repeatable)")
+    s.add_argument("--out", default=None, help="output folder (default: <full>_study next to it)")
+    s.set_defaults(fn=cmd_study)
+
+    s = sub.add_parser("paper", help="figures, LaTeX tables and number macros for paper/main.tex")
+    _common(s)
+    s.add_argument("--runs", required=True, help="run group of the full method, e.g. runs/local_check")
+    s.add_argument("--study", default=None, help="output folder of `study` (adds the ablation table and figures)")
+    s.add_argument("--out", default="paper", help="paper folder (figures/ and tables/ are written into it)")
+    s.set_defaults(fn=cmd_paper)
+
     s = sub.add_parser("try", help="run guards on one prompt and show the trace")
     _common(s)
     s.add_argument("prompt")
@@ -208,7 +258,7 @@ def main(argv: list[str] | None = None) -> None:
     fix_console_encoding()
     args = build_parser().parse_args(argv)
     setup_logging()
-    cfg = load_config(args.config, args.overrides)
+    cfg = load_config(args.config, args.overrides, base=getattr(args, "base", None))
     args.fn(cfg, args)
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from ..llm.client import LLMClient
+from ..llm.client import LLMClient, RateLimited
 from ..utils import get_logger, one_line, read_json, write_json
 from .archive import Candidate
 from .prompts import LESSONS_PROMPT, parse_lessons
@@ -115,6 +115,8 @@ class Knowledge:
             new = parse_lessons(res.text, int(self.kcfg.get("max_lessons", 12)))
             if new:
                 self.lessons = new
+        except RateLimited:
+            raise  # out of quota: stop and resume later rather than lose this generation's lessons
         except Exception as exc:  # lessons are best-effort
             log.warning("Lesson update failed: %s", exc)
 

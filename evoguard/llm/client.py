@@ -30,6 +30,11 @@ class CacheMiss(LLMError):
     pass
 
 
+class RateLimited(LLMError):
+    """The provider kept refusing with HTTP 429 after the SDK's retries (e.g. a free tier's daily quota). The search
+    stops instead of recording failed offspring, so re-running the same command later resumes the generation."""
+
+
 @dataclass
 class LLMResult:
     text: str
@@ -62,6 +67,20 @@ class OpenAIBackend:
         self.drop_temperature = False
         self.use_max_completion_tokens = False
         self.no_json_mode = False
+        # Free tiers cap requests per minute: keep at least min_interval seconds between request starts.
+        self.min_interval = float(profile.get("min_interval", 0) or 0)
+        self._throttle_lock = threading.Lock()
+        self._next_slot = 0.0
+
+    def _throttle(self) -> None:
+        if self.min_interval <= 0:
+            return
+        with self._throttle_lock:
+            now = time.monotonic()
+            wait = self._next_slot - now
+            self._next_slot = max(now, self._next_slot) + self.min_interval
+        if wait > 0:
+            time.sleep(wait)
 
     def chat(self, model, messages, temperature, max_tokens, json_mode, sample):
         kwargs: dict = {"model": model, "messages": messages}
@@ -72,9 +91,12 @@ class OpenAIBackend:
         if json_mode and not self.no_json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         for _ in range(4):
+            self._throttle()
             try:
                 resp = self.client.chat.completions.create(**kwargs)
                 break
+            except self._openai.RateLimitError as exc:
+                raise RateLimited(f"{model}: rate limit or quota exhausted ({exc})") from exc
             except self._openai.BadRequestError as exc:
                 msg = str(exc).lower()
                 if "temperature" in msg and "temperature" in kwargs:

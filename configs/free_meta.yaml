@@ -1,0 +1,30 @@
+# The local pilot's full method with a stronger meta-agent on a FREE API tier. Llama Guard 3 and the 3B judge stay in
+# local Ollama, so the only difference from runs/local_check is the model that writes the guards (and the lessons).
+#
+# Free tiers cap requests per minute and per day. min_interval keeps below the per-minute cap; when the daily quota
+# runs out the run stops with RateLimited, and re-running the same command after the reset resumes that generation
+# (finished calls come from the cache). A seed of the full method (5 generations, 3 offspring, Reflexion, debugging)
+# makes about 30-45 meta-agent calls with prompts of 5-9k tokens.
+#
+#   Gemini, free tier: create a key in Google AI Studio, put GEMINI_API_KEY=... into .env.
+#   OpenRouter instead: base_url https://openrouter.ai/api/v1, api_key_env OPENROUTER_API_KEY, a model id ending in
+#   ":free"; without purchased credits that is 50 requests a day (about one seed a day) and 20 a minute.
+#   Free tiers may use prompts to improve the provider's models; ours hold only public benchmark text and code.
+#
+#   python -m evoguard evolve -c configs/free_meta.yaml --seeds 0 1 2 --generations 5
+inherit: local_check.yaml
+run_name: free_meta
+
+llm:
+  meta:
+    provider: openai
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    model: gemini-flash-latest   # any model the key can see; list them with the key's /models endpoint
+    temperature: 1.0
+    max_tokens: 8000
+    timeout: 300
+    max_retries: 3
+    min_interval: 7              # at most ~8 requests a minute
+    price_in: 0.0
+    price_out: 0.0

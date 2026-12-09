@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from ..llm.client import LLMClient, LLMError
+from ..llm.client import LLMClient, LLMError, RateLimited
 from ..utils import get_logger, one_line
 from .archive import Candidate
 from .evaluator import EvalOutcome
@@ -51,6 +51,8 @@ class MetaAgent:
                 messages = messages + [{"role": "assistant", "content": raw}, {"role": "user", "content": reflexion}]
                 new, raw = self._ask(messages, sample + 1000 * (i + 1))
                 proposal = self._carry(new, proposal)
+        except RateLimited:
+            raise  # stop the run; resuming repeats this generation (finished calls come from the cache)
         except (LLMError, ProposalParseError) as exc:
             cand.status, cand.error = "failed", f"meta-agent failure: {exc}"
             log.warning("[%s] %s", cand_id, cand.error)
@@ -75,6 +77,8 @@ class MetaAgent:
             try:
                 new, raw = self._ask(messages, sample + 5000 + attempt)
                 proposal = self._carry(new, proposal)
+            except RateLimited:
+                raise
             except (LLMError, ProposalParseError) as exc:
                 outcome = EvalOutcome(ok=False, error=f"meta-agent failure while debugging: {exc}")
                 break

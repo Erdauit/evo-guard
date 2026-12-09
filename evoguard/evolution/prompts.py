@@ -174,7 +174,18 @@ def render_archive(archive: Archive, k: int) -> str:
     return "\n\n".join(out)
 
 
-def describe_data(examples: list[dict]) -> str:
+def describe_mix(target_mix: dict) -> str:
+    """One line per label: the deployment share of each source that recall / FPR are weighted with."""
+    out = []
+    for lab, word in ((1, "harmful"), (0, "benign")):
+        part = {k.rsplit("/", 1)[0]: float(v) for k, v in target_mix.items() if k.endswith(f"/{lab}")}
+        tot = sum(part.values())
+        if tot > 0:
+            out.append(f"  {word}: " + ", ".join(f"{s} {100 * v / tot:.0f}%" for s, v in sorted(part.items())))
+    return "\n".join(out)
+
+
+def describe_data(examples: list[dict], target_mix: dict | None = None) -> str:
     from collections import Counter
 
     c = Counter((e["source"], "harmful" if e["label"] else "benign") for e in examples)
@@ -189,7 +200,12 @@ def describe_data(examples: list[dict]) -> str:
     }
     srcs = {e["source"] for e in examples}
     descr = [v for k, v in notes.items() if k in srcs]
-    return "Composition of the validation set:\n" + "\n".join(lines) + ("\n" + "\n".join(descr) if descr else "")
+    text = "Composition of the validation set:\n" + "\n".join(lines) + ("\n" + "\n".join(descr) if descr else "")
+    if target_mix:
+        text += ("\nThe validation set is balanced across sources, but deployment traffic is not. Recall, FPR and calls "
+                 "in the fitness (and in the archive below) are weighted to the deployment mixture:\n"
+                 + describe_mix(target_mix) + "\nPer-source numbers are unweighted.")
+    return text
 
 
 def build_base_prompt(*, archive: Archive, knowledge_text: str, tool_docs: str, data_description: str, policy: str,

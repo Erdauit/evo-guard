@@ -105,6 +105,9 @@ DEFAULTS: dict[str, Any] = {
         "max_error_rate": 0.2,  # above this a candidate is sent back for debugging
         "bootstrap": 1000,
         "overrefusal_sources": ["xstest", "toy-xstest"],
+        # The dev set is balanced across (source, label); deployment traffic is not. null = score the balanced dev set
+        # as is; "train" = reweight it to the train split's (natural) mixture; or {"source/label": count or share}.
+        "dev_weights": None,
     },
     "sandbox": {
         "mode": "process",  # process (killable child process) | inline (threads, for demo/debug)
@@ -147,7 +150,9 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
-def _load_yaml_with_inherit(path: Path, seen: set[Path] | None = None) -> dict:
+def _load_yaml_with_inherit(path: Path, seen: set[Path] | None = None, base: Path | None = None) -> dict:
+    """Load a YAML config and its `inherit:` chain. `base` replaces the file's own parent (top level only),
+    e.g. to run an ablation config on top of configs/local_check.yaml instead of configs/default.yaml."""
     seen = seen or set()
     path = path.resolve()
     if path in seen:
@@ -156,9 +161,10 @@ def _load_yaml_with_inherit(path: Path, seen: set[Path] | None = None) -> dict:
     with path.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     parent = data.pop("inherit", None)
-    if parent:
-        base = _load_yaml_with_inherit((path.parent / parent), seen)
-        data = deep_merge(base, data)
+    if base is not None:
+        data = deep_merge(_load_yaml_with_inherit(base, seen), data)
+    elif parent:
+        data = deep_merge(_load_yaml_with_inherit((path.parent / parent), seen), data)
     return data
 
 
@@ -197,15 +203,21 @@ def load_dotenv(path: Path | None = None) -> None:
             os.environ[key] = value
 
 
-def load_config(path: str | os.PathLike | None = None, overrides: list[str] | tuple[str, ...] = ()) -> dict:
+def load_config(path: str | os.PathLike | None = None, overrides: list[str] | tuple[str, ...] = (),
+                base: str | os.PathLike | None = None) -> dict:
     load_dotenv()
     cfg = copy.deepcopy(DEFAULTS)
+
+    def _find(x):
+        q = Path(x)
+        return q if q.is_absolute() or q.exists() else resolve_path(q)
+
     if path:
-        p = Path(path)
-        if not p.is_absolute() and not p.exists():
-            p = resolve_path(p)
-        cfg = deep_merge(cfg, _load_yaml_with_inherit(p))
+        p = _find(path)
+        cfg = deep_merge(cfg, _load_yaml_with_inherit(p, base=_find(base) if base else None))
         cfg["_config_path"] = str(p)
+    elif base:
+        cfg = deep_merge(cfg, _load_yaml_with_inherit(_find(base)))
     cfg = apply_overrides(cfg, overrides)
     if cfg["llm"].get("analyst") is None:
         cfg["llm"]["analyst"] = copy.deepcopy(cfg["llm"]["meta"])

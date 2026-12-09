@@ -5,7 +5,7 @@ param(
     [int[]]$Seeds = @(0, 1, 2),
     [int]$Generations = 10
 )
-$ErrorActionPreference = "Stop"
+# Failures are detected through $LASTEXITCODE (a "Stop" preference breaks on Python stderr logging in PS 5.1)
 $py = if (Test-Path ".venv/Scripts/python.exe") { ".venv/Scripts/python.exe" } else { "python" }
 
 & $py -m evoguard check -c $Config
