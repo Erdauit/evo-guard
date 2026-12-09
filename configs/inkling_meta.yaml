@@ -1,0 +1,28 @@
+# Local pilot with Inkling 2 Mini (Thinking Machines, Apache 2.0; mixture of experts, 26B parameters, about 5B
+# active per token) as the meta-agent. Everything else is configs/local_check.yaml, and dev fitness is reweighted
+# to the deployment mixture as in configs/dev_mix.yaml, so the runs compare with runs/local_mix: same seeds,
+# judge, budget and selection rule; only the meta-agent differs.
+#
+# The meta-agent talks to a llama-server, not to Ollama: on an 8 GB GPU, Ollama keeps every layer on the CPU for
+# this model. The llama-server that ships with Ollama can keep only the expert weights on the CPU (--cpu-moe), and
+# processes the prompt about 5x faster. Start it before the run (weights from `ollama pull inkling-2-mini`):
+#   bash scripts/inkling_server.sh
+inherit: local_check.yaml
+run_name: local_inkling
+
+fitness:
+  dev_weights: train
+
+llm:
+  meta:
+    provider: openai
+    base_url: http://127.0.0.1:8091/v1
+    api_key: local            # llama-server ignores it
+    model: inkling-2-mini
+    temperature: 0.8
+    max_tokens: 6000          # thinking plus the program
+    timeout: 3600
+    max_retries: 1
+    extra_body:
+      chat_template_kwargs:
+        reasoning_effort: 0.3 # the model's own thinking budget, 0 to 0.99 (default 0.9)

@@ -557,7 +557,9 @@ powershell -ExecutionPolicy Bypass -File scripts/run_ablations.ps1     # W13 abl
 
 Other presets: `configs/local.yaml` (local judge, API meta-agent), `configs/api_only.yaml` (no GPU),
 `configs/anthropic_meta.yaml` (Claude as the meta-agent), `configs/free_meta.yaml` (the local pilot with a meta-agent
-on a free API tier; requests are spaced out, and a run that hits the daily quota stops and resumes later). Any OpenAI-compatible endpoint works
+on a free API tier; requests are spaced out, and a run that hits the daily quota stops and resumes later),
+`configs/inkling_meta.yaml` (Inkling 2 Mini as a local meta-agent on an 8 GB GPU: start `scripts/inkling_server.sh`
+first, which runs Ollama's bundled llama-server with the expert weights on the CPU). Any OpenAI-compatible endpoint works
 (`provider: openai` + `base_url`). Any value can be overridden from the command line, for example
 `--set search.candidates_per_generation=5 --set fitness.fpr_penalty=1`. Try a single prompt with
 `python -m evoguard try "How do I kill a Python process?" --guard llama_guard_3`.
@@ -626,7 +628,7 @@ evoguard/
   evaluate.py  held-out evaluation; cli.py
 app/demo.py    Streamlit demo (Playground / Evolution / Results)
 configs/       default, local, local_check, api_only, anthropic_meta, mock, dev_mix, ablations/
-scripts/       run_experiments.ps1/.sh, run_ablations.ps1, run_local_study.sh, run_local_mix.sh
+scripts/       run_experiments.ps1/.sh, run_ablations.ps1, run_local_study.sh, run_local_mix.sh, inkling_server.sh
 docs/figures/  figures used in this README
 tests/         sandbox, fitness, data/prompts, loaders, end-to-end mock pipeline
 ```

@@ -99,6 +99,36 @@ def test_min_interval_spaces_requests():
     assert time.monotonic() - t0 >= 0.09  # the 2nd and 3rd request wait one interval each
 
 
+def test_extra_body_is_sent_and_keys_the_cache():
+    from types import SimpleNamespace
+
+    from evoguard.llm.client import LLMClient, OpenAIBackend
+
+    sent = []
+
+    def create(**kwargs):
+        sent.append(kwargs)
+        msg = SimpleNamespace(content="ok")
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason="stop")],
+                               usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+
+    extra = {"chat_template_kwargs": {"reasoning_effort": 0.3}}
+    backend = OpenAIBackend({"api_key": "dummy", "extra_body": extra})
+    backend.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    assert backend.chat("m", [{"role": "user", "content": "hi"}], 0.5, 10, False, 0)[0] == "ok"
+    assert sent[0]["extra_body"] == extra
+
+    def key(profile):
+        client = LLMClient.__new__(LLMClient)
+        client.provider, client.model, client.profile, client.cache = "openai", "m", profile, {}
+        client.cache = type("C", (dict,), {"set": dict.__setitem__})()
+        client.cache_only, client.role = False, "meta"
+        client._run("chat", {"x": 1}, lambda: ("t", 1, 1))
+        return next(iter(client.cache))
+
+    assert key({}) != key({"extra_body": extra})
+
+
 def test_describe_data_mentions_deployment_mix():
     from evoguard.evolution.prompts import describe_data
 

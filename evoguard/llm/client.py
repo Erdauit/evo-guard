@@ -69,6 +69,8 @@ class OpenAIBackend:
         self.no_json_mode = False
         # Free tiers cap requests per minute: keep at least min_interval seconds between request starts.
         self.min_interval = float(profile.get("min_interval", 0) or 0)
+        # Extra request fields for OpenAI-compatible servers, e.g. llama-server's chat_template_kwargs.
+        self.extra_body = dict(profile.get("extra_body") or {})
         self._throttle_lock = threading.Lock()
         self._next_slot = 0.0
 
@@ -90,6 +92,8 @@ class OpenAIBackend:
             kwargs["max_completion_tokens" if self.use_max_completion_tokens else "max_tokens"] = max_tokens
         if json_mode and not self.no_json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if self.extra_body:
+            kwargs["extra_body"] = self.extra_body
         for _ in range(4):
             self._throttle()
             try:
@@ -347,7 +351,8 @@ class LLMClient:
         return (pt * float(self.profile.get("price_in", 0.0)) + ct * float(self.profile.get("price_out", 0.0))) / 1e6
 
     def _run(self, kind: str, payload: dict, call) -> LLMResult:
-        key = stable_hash({"kind": kind, "provider": self.provider, "model": self.model, **payload})
+        extra = {"extra_body": self.profile["extra_body"]} if self.profile.get("extra_body") else {}
+        key = stable_hash({"kind": kind, "provider": self.provider, "model": self.model, **extra, **payload})
         result = None
         if self.cache is not None and payload.get("use_cache", True):
             hit = self.cache.get(key)
