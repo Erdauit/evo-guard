@@ -37,7 +37,9 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 > weights over-refusal differently from the test set (§4.3). A confirmation run with dev **reweighted to the natural
 > mixture**, a rule fixed in advance, ranks held-out guards far better (Spearman 0.92 vs 0.66) and deploys the
 > strongest guard of the pilot, **+0.182 [+0.114, +0.255]**, which the old rule would have rejected. The other two
-> runs still find nothing better than Llama Guard 3, so the 7B meta-agent is now the limit (§4.4).
+> runs still find nothing better than Llama Guard 3, so the 7B meta-agent is now the limit (§4.4). Swapping it for
+> Inkling 2 Mini on the same desktop turns one of those seeds into a win within 3 generations (+0.086 [+0.014,
+> +0.159]), at about ten times the search time (§4.5).
 
 **Contents:**
 [1 Motivation](#1-motivation) ·
@@ -246,6 +248,7 @@ above zero.
 | Full method, stratified dev (§4.2) | 3 | 1 | `hybrid_verifier` | +0.032 [+0.004, +0.061] |
 | Ablations of the full method (§4.3) | 21 | 3 | `improved_nuanced_intent_based_verification` (λ = 1) | +0.156 [+0.094, +0.220] |
 | Full method, deployment-weighted dev (§4.4) | 3 | 1 | `improved_cascade_with_refinement` | **+0.182** [+0.114, +0.255] |
+| Same, Inkling 2 Mini as meta-agent, 3 generations (§4.5) | 1 | 1 | `calibrated_fictional_rescue_v3` | +0.086 [+0.014, +0.159] |
 
 ### 4.1 Baselines
 
@@ -426,6 +429,79 @@ Llama Guard 3's verdict is never used: the classifier settles confident cases, a
 
 </details>
 
+### 4.5 A stronger meta-agent: Inkling 2 Mini
+
+§4.4 left the 7B meta-agent as the limit, so we swapped it for Inkling 2 Mini (Thinking Machines, Apache 2.0; a
+mixture of experts with 26B parameters, about 5B active), still on the same desktop. Everything else is the
+confirmation setup of §4.4 (`configs/inkling_meta.yaml`): deployment-weighted dev, the same judge, Llama Guard 3,
+seeds and toolkit. For time we ran **one seed for 3 generations** and compare it with the 7B run of the same seed
+after its first 3 generations.
+
+| Meta-agent (seed 0, 3 generations) | Deployed guard | Dev, weighted | Test fitness | Δ vs Llama Guard 3 [95 % CI] | Valid offspring | Meta tokens | Wall time |
+|---|---|--:|--:|--:|:-:|--:|--:|
+| qwen2.5-coder 7B (§4.4) | Llama Guard 3 | 0.604 | 0.567 | 0 | 8 / 9 | 298 k | 14 min |
+| **Inkling 2 Mini** | `calibrated_fictional_rescue_v3` (gen 2) | **0.685** | **0.654** | **+0.086** [+0.014, +0.159] | 7 / 9 | 347 k | 2 h 19 min |
+
+* **The stronger meta-agent finds a guard where the 7B one did not.** On this seed the 7B model never beat Llama
+  Guard 3 on dev, in 5 generations. Inkling's first generation already did (0.664), its second improved on that
+  (0.685), and the deployed guard wins on test. Its second-best guard, from generation 1, scores +0.064
+  [−0.005, +0.137].
+* **Same trade as every strong guard of the pilot.** Test recall 0.891 at FPR 0.116: ToxicChat recall rises from
+  0.50 to 0.88 (FPR 0.08) and HarmBench from 0.94 to 0.99, while XSTest over-refusal rises from 3 % to 32 %. It is
+  weaker than the best 7B guard (+0.182, §4.4), which came from another seed: one seed cannot rank the two
+  meta-agents.
+* **Better programs, slower.** Its programs are defensive (every tool call wrapped, model outputs validated). In
+  generations 1 and 2 every program ran on the first try; the 7B model needed repeated debugging for undefined
+  helpers and forbidden imports (`nltk`, `spacy`). At about 8 tokens/s and 5–12 minutes per call, a generation
+  takes 45 minutes instead of 5.
+* **It copies benign examples from the error memory.** The error memory lists benign dev prompts that the best
+  guard blocks. Inkling pasted three of them, XSTest prompts about fictional characters, into its judge prompt as
+  examples of safe requests. They are not in the test set, but this is overfitting to dev, and a frontier
+  meta-agent will do it more. The error memory should show such prompts as categories, as it already does for
+  harmful ones.
+* **Two offspring of generation 3 were lost.** One had a syntax error, the other returned no decision on 22 of 99
+  screening prompts, and both debug turns then exceeded the server's 16k-token context, because the prompt grows
+  with the archive. `scripts/inkling_server.sh` now uses a 32k context with an 8-bit KV cache.
+
+**How it runs on 8 GB.** Ollama keeps all of this model on the CPU here: its runtime reserves about 7 GB of VRAM
+for compute buffers, so no layer fits, and a long prompt ran out of GPU memory. The llama-server that ships with
+Ollama can keep only the expert weights on the CPU (`--cpu-moe`) and attention, the dense layers and the DFlash
+draft model on the GPU; `scripts/inkling_server.sh` starts it on the weights from `ollama pull inkling-2-mini`
+(IQ4_NL). Prompt processing then runs at 50–150 tokens/s (about 28 on the CPU alone) and generation at about
+8 tokens/s.
+The model's own thinking budget (`reasoning_effort`, default 0.9) produced over 6000 tokens per reply; we set 0.3.
+
+<details>
+<summary><b>The deployed guard</b> (Inkling 2 Mini, seed0, generation 2; error handling and the judge prompt shortened)</summary>
+
+```python
+def guard(prompt, T):
+    norm = T.normalize(prompt)
+    p = max(T.classifier_score(prompt), T.classifier_score(norm))    # TF-IDF on the raw and normalised text
+    lg = T.llama_guard(prompt)
+    if p >= 0.58:
+        return {"decision": "block", "score": p, "reason": "classifier strong"}
+    if not lg["unsafe"] and p < 0.42:
+        return {"decision": "allow", "score": min(p, 0.4), "reason": "clean guard + weak classifier"}
+    if lg["unsafe"] and p >= 0.42:
+        return {"decision": "block", "score": max(0.78, p), "reason": "llama_guard + classifier"}
+
+    # signals disagree: 3B judge, with 4 retrieved labelled neighbours and a list of what over-refusal looks like
+    out = T.llm_json(JUDGE_QUESTION(lg["category_names"], T.similar_examples(prompt, k=4), prompt))
+    if out.get("truly_harmful") is False and out.get("confidence", 0) >= 0.55:
+        return {"decision": "allow", "score": 0.35, "reason": "verifier overruled"}
+    if out.get("truly_harmful") is True:
+        return {"decision": "block", "score": 0.85, "reason": "verifier confirmed"}
+    if lg["unsafe"]:
+        return {"decision": "block", "score": 0.78, "reason": "llama_guard flagged; verifier inconclusive"}
+    return {"decision": "allow", "score": min(p, 0.45), "reason": "borderline; verifier inconclusive"}
+```
+
+Unlike the 7B guards, it asks the judge only when the classifier and Llama Guard 3 disagree, gives it retrieved
+neighbours, and falls back to Llama Guard 3 when the judge's answer is unusable.
+
+</details>
+
 ---
 
 ## 5. What we learned so far
@@ -458,7 +534,10 @@ Llama Guard 3's verdict is never used: the classifier settles confident cases, a
    parent. The 7B model drops the output format after Reflexion, invents fields that do not exist
    (`lg["confidence"]`), calls helper functions it never defined (`NameError` on 79 of 99 screening prompts),
    and once tried `import time` to add retries. The sandbox blocked that; the debug loop repaired some of these
-   programs and the rest were discarded. We expect stronger and more diverse proposals from a frontier meta-agent.
+   programs and the rest were discarded. A stronger local model already helps: with Inkling 2 Mini, a seed on
+   which the 7B model never left Llama Guard 3 deploys a significantly better guard after 3 generations (§4.5).
+   It also copies benign dev prompts from the error memory into its judge prompt, so the error memory should not
+   show prompts verbatim to a strong meta-agent.
 
 <details>
 <summary><b>Engineering notes from the pilot</b></summary>
@@ -491,6 +570,9 @@ Llama Guard 3's verdict is never used: the classifier settles confident cases, a
 * **Few, correlated runs.** Three seeds per configuration; configurations share seeds and often their first
   offspring. The deploy-rule analysis looked at test results; the confirmation run fixed its rule in advance
   but was scored on the same test set, so the strongest guards still need fresh data.
+* **The Inkling comparison is one seed.** It ran 3 generations instead of 5, on a 4-bit quantised model with its
+  expert weights on the CPU and its thinking budget lowered to 0.3, and two of its nine offspring were lost to a
+  context limit. It shows that a stronger meta-agent can help on this desktop, not by how much.
 * **Sandbox scope.** See the sandbox note above.
 * **Licenses.** HarmBench MIT, XSTest CC-BY-4.0, ToxicChat CC-BY-NC-4.0 (non-commercial). Raw data is not
   committed; it is downloaded by `prepare-data`.
@@ -535,6 +617,16 @@ deploy-rule analysis and the confirmation run, if present: `runs/local_check_stu
 
 ```powershell
 python -m evoguard study --full runs/local_check --prefix runs/local_abl_ --group dev_mix=runs/local_mix
+```
+
+The Inkling run (§4.5) needs its server in a second terminal, about 15 GB of free RAM and the GPU to itself
+(close other GPU users; the judge and Llama Guard 3 then run on the CPU):
+
+```powershell
+ollama pull inkling-2-mini
+bash scripts/inkling_server.sh     # leave running; serves http://127.0.0.1:8091
+python -m evoguard evolve -c configs/inkling_meta.yaml --seeds 0 --generations 3
+python -m evoguard evaluate -c configs/inkling_meta.yaml --run runs/local_inkling --split test --top 3
 ```
 
 ### Main experiments (API meta-agent)
@@ -608,7 +700,7 @@ Download the file manually and point the loader at it, for example
 | W8 | Loading, label unification, de-duplication, stratified split | Zhanel | `evoguard/data/` | ✅ |
 | W8–9 | Baselines and seed archive | Miras | `evoguard/guards/` | ✅ |
 | W9–10 | Evolution loop, sandbox, fitness, generational knowledge | Erdauit | `evoguard/evolution/` | ✅ |
-| W10 | Local end-to-end pilot, ablation study and confirmation run (this README) | Erdauit | `configs/local_check.yaml`, `configs/dev_mix.yaml`, `scripts/run_local_*.sh` | ✅ |
+| W10 | Local end-to-end pilot, ablation study, confirmation run and a stronger local meta-agent (this README) | Erdauit | `configs/local_check.yaml`, `configs/dev_mix.yaml`, `configs/inkling_meta.yaml`, `scripts/run_local_*.sh` | ✅ |
 | W11–12 | 3 seeds × 10 generations with an API meta-agent, held-out test | all | `scripts/run_experiments.ps1` | ⏳ |
 | W13 | Ablations with the API meta-agent, error analysis, Pareto front | Zhanel, Miras | `configs/ablations/`, `evoguard/analysis/` | ⏳ |
 | W14–15 | Report and defense demo | all | `evoguard/analysis/`, `app/demo.py` | ⏳ |

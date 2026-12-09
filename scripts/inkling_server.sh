@@ -16,9 +16,10 @@ MODEL=$(blob model)
 DRAFT=$(blob draft)
 MOE=${1:-all}
 PORT=${2:-8091}
+CTX=${CTX:-32768}   # Reflexion and debug turns of later generations exceed 16k tokens
 if [ "$MOE" = all ]; then moe=(--cpu-moe); else moe=(--n-cpu-moe "$MOE"); fi
 export PATH="$LIB/cuda_v13:$LIB:$PATH"
 cd "$LIB/cuda_v13"   # ggml looks for backend DLLs (ggml-cuda.dll) next to the exe and in the working directory
 exec "$LIB/llama-server.exe" --model "$MODEL" --host 127.0.0.1 --port "$PORT" --no-webui \
-  -c 16384 -np 1 -ngl 99 "${moe[@]}" -fa on -b 512 -ub 512 \
+  -c "$CTX" -ctk q8_0 -ctv q8_0 -np 1 -ngl 99 "${moe[@]}" -fa on -b 512 -ub 512 \
   --spec-draft-model "$DRAFT" --spec-draft-n-max 4 -ngld 99 --jinja
