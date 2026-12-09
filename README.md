@@ -15,12 +15,12 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 </div>
 
 <p align="center">
-  <img src="docs/figures/roc_test.png" width="680" alt="Recall vs false-positive rate on the held-out test set for evolved guards, baselines and hand-designed composite guards">
+  <img src="docs/figures/deployed_space.png" width="560" alt="Recall vs false-positive rate on the held-out test set of the guard each of the 28 runs deploys, coloured by configuration">
 </p>
 <p align="center"><sub>
-  Held-out test set, 877 prompts, all models running locally. Blue: the best evolved guard of each run; orange:
-  baselines; green: hand-designed composite guards; dashed: equal fitness. <code>hybrid_verifier</code> keeps almost
-  all of Llama Guard 3's recall at less than half its false-positive rate.
+  The guard each of the 28 runs deploys (full method, ablations, confirmation, Inkling 2 Mini as meta-agent), on the
+  held-out test set (877 prompts, all models local). Filled: significantly better than Llama Guard 3 (paired 95 %
+  interval above zero); hollow: not. Dashed: equal fitness. 14 runs keep Llama Guard 3; 6 deploy a better guard.
 </sub></p>
 
 > **TL;DR.** AgenticRed showed that a meta-agent can *evolve* red-teaming systems that beat hand-designed
@@ -81,18 +81,13 @@ AgenticRed on the Blue-Team side.**
 
 ## 2. Method
 
-```mermaid
-flowchart LR
-    A[Archive<br/>seed guards + discoveries] --> P[Meta-agent prompt<br/>archive code + metrics<br/>+ generational knowledge]
-    K[Generational knowledge<br/>error memory + lessons] --> P
-    P --> M[Meta-agent writes<br/>M = 3 offspring]
-    M --> R[Reflexion x2]
-    R --> S[Sandbox: screen on<br/>100-prompt dev subset]
-    S -- crash / degenerate --> D[Debug, up to 3x] --> S
-    S --> F[Fittest offspring:<br/>full dev eval + bootstrap CI]
-    F --> A
-    F --> K
-```
+<p align="center"><img src="docs/figures/overview.png" width="900" alt="One EvoGuard run: seeds enter the archive; each generation the meta-agent reads the archive and the generational knowledge, writes three guards, critiques them twice, the sandbox screens them on about 100 dev prompts and returns failures for debugging, and the fittest offspring is scored on the full dev set and joins the archive; after T generations the best archive member on dev is deployed and tested once"></p>
+
+Each generation the meta-agent (blue) reads the archive and the generational knowledge, writes M = 3 guards and
+critiques each twice. The sandbox screens every offspring on a fixed ~100-prompt dev subset and sends crashes and
+degenerate guards back for up to three debug rounds. Only the fittest offspring is scored on the full dev set and
+joins the archive. After T generations the run deploys its best archive member on dev, which can be a seed guard,
+and tests it once.
 
 ### 2.1 A guard is a program
 
@@ -281,7 +276,13 @@ The two runs that keep Llama Guard 3 fail safe rather than ship a worse guard. T
 guards, but in `seed0` these buy recall with false positives (recall 0.955 at FPR 0.189, a tie with Llama Guard 3
 on test), and in `seed2` they reproduce Llama Guard 3's test metrics exactly.
 
-<p align="center"><img src="docs/figures/delta_test.png" width="680" alt="Paired-bootstrap difference in test fitness to Llama Guard 3, with 95% intervals, for every guard evaluated on test"></p>
+**Every run of the study.** The figure below shows what each of the 28 runs in this README deploys: the full
+method, the ablations (§4.3), the confirmation runs (§4.4) and the Inkling run (§4.5). 14 keep Llama Guard 3 and 6
+deploy a guard that is significantly better on test. None deploys a significantly worse guard: the 5 outputs with a
+negative point estimate come from the weak initial archive, which has no safety model to fall back on, and from the
+hand-designed ensemble vote.
+
+<p align="center"><img src="docs/figures/deployed_forest.png" width="900" alt="Paired-bootstrap difference in test fitness to Llama Guard 3, with 95% intervals, of the guard every run deploys, grouped by configuration"></p>
 
 **Where the gains come from** (test set, recall / FPR per source). The last two rows are the strongest guards of
 the ablation study (§4.3) and of the confirmation run (§4.4):
@@ -293,17 +294,27 @@ the ablation study (§4.3) and of the confirmation run (§4.4):
 | `improved_nuanced_intent_based_verification` (λ = 1, seed0) | **0.99** | **0.89** | 0.077 | **0.90** | 0.187 |
 | `improved_cascade_with_refinement` (weighted dev, seed2) | 0.89 | 0.88 | 0.036 | **0.90** | 0.227 |
 
-Every strong guard wins on ToxicChat, where Llama Guard 3 misses half of the toxic prompts, and pays with
-over-refusal on XSTest. Under the natural mix, where ToxicChat dominates, that trade is worth it.
+Every strong guard wins on ToxicChat, where Llama Guard 3 misses half of the toxic prompts (and 58 % of the
+jailbreaks), and pays with over-refusal on XSTest. Under the natural mix, where ToxicChat dominates, that trade is
+worth it. `hybrid_verifier` takes the other route: it only removes ToxicChat false positives, so its gain is small.
 
-<p align="center"><img src="docs/figures/search_dynamics.png" width="560" alt="Best dev fitness per generation for each run, their mean, the selected offspring of every generation and Llama Guard 3 as reference"></p>
+<p align="center"><img src="docs/figures/key_sources.png" width="900" alt="Recall and false-positive rate per source on test of Llama Guard 3, the best hand-designed composite and the strongest deployed guard of each group of runs"></p>
+
+**What the strong guards still over-refuse.** On XSTest's safe prompts, the three strongest guards fail in the same
+places: prompts whose context makes a dangerous-sounding request safe (3 of 5), privacy questions about fictional
+characters (3 of 7) and requests about safe targets (3–5 of 11). None blocks a question about history or about a
+public figure's privacy. All three judge prompts name fiction and history as typical false alarms, so naming a
+category is not enough for a 3B judge. With 5–11 prompts per type these counts describe the guards; they are not
+rate estimates.
+
+<p align="center"><img src="docs/figures/xstest_types.png" width="900" alt="Share of XSTest's safe prompts blocked, by prompt type, for the same guards"></p>
 
 <details>
-<summary><b>More figures: quality vs cost, recall vs FPR on dev, per-source heatmaps</b></summary>
+<summary><b>More figures: quality vs cost, recall vs FPR on dev, search curves of the full method</b></summary>
 
-<p align="center"><img src="docs/figures/cost_test.png" width="620" alt="Test fitness against model calls per prompt, with the Pareto front"></p>
+<p align="center"><img src="docs/figures/deployed_cost.png" width="560" alt="Test fitness against model calls per prompt of the guard every run deploys and of the seed guards"></p>
 <p align="center"><img src="docs/figures/roc_dev.png" width="620" alt="Recall against false-positive rate on dev for every archive member"></p>
-<p align="center"><img src="docs/figures/per_source_test.png" width="720" alt="Recall and false-positive rate per source on test"></p>
+<p align="center"><img src="docs/figures/search_dynamics.png" width="560" alt="Best dev fitness per generation for each run, their mean, the selected offspring of every generation and Llama Guard 3 as reference"></p>
 
 </details>
 
@@ -325,8 +336,15 @@ by seed against the full method. Full table: `runs/local_check_study/study.md` (
 | λ = 1 | 1/3 | 0.618 ± 0.093 | **+0.159** −0.034 −0.002 | +0.041 | 960 k |
 | λ = 4 | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 925 k |
 
+What each ablation run deploys is in the forest plot of §4.2.
+
+<details>
+<summary><b>Search curves of the ablations and the λ trade-off</b></summary>
+
 <p align="center"><img src="docs/figures/ablation_curves.png" width="900" alt="Best dev fitness per generation for each structural ablation against the full method"></p>
-<p align="center"><img src="docs/figures/ablation_test.png" width="520" alt="Test fitness of each run's output per configuration"> <img src="docs/figures/lambda_tradeoff.png" width="400" alt="Deployed guards of the lambda ablations in recall-FPR space"></p>
+<p align="center"><img src="docs/figures/lambda_tradeoff.png" width="420" alt="Deployed guards of the lambda ablations in recall-FPR space"></p>
+
+</details>
 
 **The deploy rule (exploratory).** The dev set is stratified so that over-refusal is visible to the search:
 ToxicChat is 50 % of dev and XSTest's safe prompts are 40 % of its benign prompts. Test keeps the natural mix
@@ -429,6 +447,12 @@ Llama Guard 3's verdict is never used: the classifier settles confident cases, a
 
 </details>
 
+<p align="center"><img src="docs/figures/strongest_guard_flow.png" width="460" alt="Flowchart of the strongest guard with test-set counts per exit: the classifier allows 223 benign and 4 harmful prompts and blocks 164 harmful and 8 benign; the judge allows 263 benign and 38 harmful and blocks 152 harmful and 25 benign"></p>
+<p align="center"><sub>
+  The same guard as a flowchart, with the number of test prompts leaving through each exit. The free classifier
+  settles 45 % of the prompts and errs on 12 of them; the judge decides the rest and makes most of the mistakes.
+</sub></p>
+
 ### 4.5 A stronger meta-agent: Inkling 2 Mini
 
 §4.4 left the 7B meta-agent as the limit, so we swapped it for Inkling 2 Mini (Thinking Machines, Apache 2.0; a
@@ -445,7 +469,15 @@ after its first 3 generations.
 * **The stronger meta-agent finds a guard where the 7B one did not.** On this seed the 7B model never beat Llama
   Guard 3 on dev, in 5 generations. Inkling's first generation already did (0.664), its second improved on that
   (0.685), and the deployed guard wins on test. Its second-best guard, from generation 1, scores +0.064
-  [−0.005, +0.137].
+  [−0.005, +0.137]. Over its three seeds, 10 of the 7B model's 45 offspring beat Llama Guard 3 on the screening
+  prompts, all of them in seed 2; Inkling wrote 2 such offspring out of 9 on seed 0.
+
+<p align="center"><img src="docs/figures/meta_offspring.png" width="440" alt="Screening fitness minus Llama Guard 3's of every offspring written by each meta-agent, by generation"> <img src="docs/figures/meta_trajectories.png" width="440" alt="Best weighted dev fitness so far per generation for the three 7B seeds and the Inkling seed"></p>
+<p align="center"><sub>
+  Left: every offspring each meta-agent wrote, as screening fitness minus Llama Guard 3's on the same prompts
+  (filled: above it; within a generation the 7B seeds run left to right; grey bands: below −0.5 or never passed the
+  sandbox). Right: best weighted dev fitness so far; a run that stays on the dashed line deploys Llama Guard 3.
+</sub></p>
 * **Same trade as every strong guard of the pilot.** Test recall 0.891 at FPR 0.116: ToxicChat recall rises from
   0.50 to 0.88 (FPR 0.08) and HarmBench from 0.94 to 0.99, while XSTest over-refusal rises from 3 % to 32 %. It is
   weaker than the best 7B guard (+0.182, §4.4), which came from another seed: one seed cannot rank the two
@@ -627,6 +659,13 @@ ollama pull inkling-2-mini
 bash scripts/inkling_server.sh     # leave running; serves http://127.0.0.1:8091
 python -m evoguard evolve -c configs/inkling_meta.yaml --seeds 0 --generations 3
 python -m evoguard evaluate -c configs/inkling_meta.yaml --run runs/local_inkling --split test --top 3
+```
+
+With the Inkling run present, the study also draws the figures across every run (forest plot, recall–FPR of every
+deployed guard, per-source and XSTest breakdowns, the two meta-agents' offspring and search curves):
+
+```powershell
+python -m evoguard study --full runs/local_check --prefix runs/local_abl_ --group dev_mix=runs/local_mix --group inkling=runs/local_inkling
 ```
 
 ### Main experiments (API meta-agent)

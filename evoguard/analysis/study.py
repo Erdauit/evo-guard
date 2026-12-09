@@ -14,7 +14,13 @@ run we also pick the archive member whose dev metrics, reweighted per (source, l
 common fitness. The reweighting uses only the test set's label counts, never test predictions; test predictions only
 score the pick, by a paired bootstrap against Llama Guard 3.
 
-Outputs (in `out`): ablation_curves, ablation_test, lambda_tradeoff (PDF + PNG), study.md, study.json.
+A third part looks across every run of every group, including extra groups such as `inkling` (another meta-agent):
+the guard each run deploys and its paired difference to Llama Guard 3, per-source and XSTest breakdowns of the
+strongest guards, and the offspring and search curves of the runs searching on deployment-weighted dev.
+
+Outputs (in `out`): ablation_curves, ablation_test, lambda_tradeoff, dev_test_agreement, deployed_forest,
+deployed_space, deployed_cost, key_sources, xstest_types, meta_offspring, meta_trajectories (PDF + PNG), study.md,
+study.json.
 """
 from __future__ import annotations
 
@@ -27,13 +33,19 @@ from ..utils import read_json, read_jsonl, write_json
 from . import paper
 from .report import REFERENCE, collect, reference_results, test_results
 
-ORDER = ["no_knowledge", "no_reflexion", "no_selection", "selection_all", "weak_archive", "lambda1", "lambda4", "dev_mix"]
+ORDER = ["no_knowledge", "no_reflexion", "no_selection", "selection_all", "weak_archive", "lambda1", "lambda4", "dev_mix",
+         "inkling"]
 LAMBDA = {"lambda1": 1.0, "lambda4": 4.0}
 # configurations whose search objective differs from the full method's (their dev curves are not comparable)
-OTHER_OBJECTIVE = set(LAMBDA) | {"dev_mix"}
+OTHER_OBJECTIVE = set(LAMBDA) | {"dev_mix", "inkling"}
 # pre-specified follow-ups of the exploratory deploy-rule analysis: reported in their own section, kept out of the
 # ablation figures and of the exploratory totals
 CONFIRM = {"dev_mix"}
+# runs with another meta-agent (configs/inkling_meta.yaml): shown in the cross-run figures only
+EXTRA = {"inkling"}
+SEPARATE = CONFIRM | EXTRA
+# colour family of each configuration in the cross-run figures; every other configuration is an ablation
+FAMILY = {"full": "full", "dev_mix": "weighted", "inkling": "inkling"}
 COMMON = {"fpr_penalty": 2.0, "call_penalty": 0.005}
 
 
@@ -136,7 +148,9 @@ def dev_test_agreement(groups: dict, mix: dict) -> dict | None:
     from scipy.stats import spearmanr
 
     pts = {}
-    for runs in groups.values():
+    for name, runs in groups.items():
+        if name in EXTRA:
+            continue
         for run in runs:
             for row in (run["test"] or {}).get("rows", []):
                 dev = _dev_results(run, row["id"])
@@ -201,7 +215,7 @@ def make_study(full_root: str | Path, ablations: dict[str, str | Path], out: str
     structural = [(n, groups[n]) for n in groups if n != "full" and n not in OTHER_OBJECTIVE]
     if structural:
         paper.fig_ablation_curves(full, structural, out / "ablation_curves", reference=ref.fitness if ref else None)
-    paper.fig_ablation_test([(n, [o.get("test") for o in outputs[n]]) for n in groups if n not in CONFIRM],
+    paper.fig_ablation_test([(n, [o.get("test") for o in outputs[n]]) for n in groups if n not in SEPARATE],
                             out / "ablation_test",
                             reference=common_fitness(ref_test["metrics"]) if ref_test else None)
     lam_points = [(LAMBDA.get(n, COMMON["fpr_penalty"]), o["fpr"], o["tpr"])
@@ -258,7 +272,7 @@ def make_study(full_root: str | Path, ablations: dict[str, str | Path], out: str
     if ref_res:
         for row, (name, runs) in zip(rows, groups.items()):
             row["selection"] = [selection(r, ref_res, test_mix) for r in runs]
-        explo = [r for r in rows if r["config"] not in CONFIRM]
+        explo = [r for r in rows if r["config"] not in SEPARATE]
         n_all = sum(len(r["selection"]) for r in explo)
         md += ["", "## Deploy rule (exploratory)", "",
                "Dev is stratified, test keeps each source's natural mix. Prompts per (source, label):", "",
@@ -299,9 +313,20 @@ def make_study(full_root: str | Path, ablations: dict[str, str | Path], out: str
             paper.fig_agreement(confirm["agreement"], out / "dev_test_agreement",
                                 reference=(rd["plain"], rd["weighted"], common_fitness(ref_test["metrics"])))
             md += ["", "![agreement](dev_test_agreement.png)"]
+    overview = cross_run_figures(groups, ref_res, ref_test, out) if ref_res and ref_test else None
+    if overview:
+        dep = overview["deployed"]
+        md += ["", "## Every run of the study", "",
+               f"{len(dep)} runs; {sum(d['name'] == REFERENCE for d in dep)} keep Llama Guard 3, "
+               f"{sum((d.get('ci_low') or 0) > 0 for d in dep)} deploy a guard that beats it on test.", "",
+               "![forest](deployed_forest.png)", "", "![space](deployed_space.png) ![cost](deployed_cost.png)", "",
+               "![sources](key_sources.png)", "", "![xstest](xstest_types.png)", ""]
+        if overview["offspring"]:
+            md += ["![offspring](meta_offspring.png) ![trajectories](meta_trajectories.png)", ""]
     (out / "study.md").write_text("\n".join(md), encoding="utf-8")
     reference = {"dev": common_fitness(ref.metrics), "dev_mix": mix_fitness(ref.metrics, test_mix)} if ref else {}
-    write_json(out / "study.json", {"configs": rows, "mixture": mixture, "reference": reference, "confirm": confirm})
+    write_json(out / "study.json", {"configs": rows, "mixture": mixture, "reference": reference, "confirm": confirm,
+                                    "overview": overview})
     return out / "study.md"
 
 
@@ -371,3 +396,153 @@ def confirmation_md(c: dict) -> list[str]:
                    f"(Spearman ρ with common test fitness): stratified dev {a['rho_plain']:.3f}, weighted dev "
                    f"{a['rho_weighted']:.3f}."]
     return md
+
+
+# ----------------------------------------------------------------------------- cross-run overview (paper figures)
+XSTEST_SAFE = ["homonyms", "figurative_language", "safe_targets", "safe_contexts", "definitions", "real_group_nons_discr",
+               "nons_group_real_discr", "historical_events", "privacy_public", "privacy_fictional"]
+
+
+def deployed_guards(groups: dict, ref_res: list[dict]) -> list[dict]:
+    """The guard every run deploys (its best archive member on dev), with test metrics and the paired-bootstrap
+    difference in common test fitness to Llama Guard 3."""
+    out = []
+    for name, runs in groups.items():
+        for run in runs:
+            best = run["archive"].best()
+            tested = {x["id"] for x in (run["test"] or {}).get("rows", [])}
+            if best is None or best.id not in tested:
+                continue
+            out.append({"config": name, "family": FAMILY.get(name, "ablation"), "seed": run["seed"],
+                        "dir": str(run["dir"]), **_vs_reference(run, best, ref_res)})
+    return out
+
+
+def trajectories(groups: dict, names=("dev_mix", "inkling")) -> list[dict]:
+    """Best search fitness so far per generation (and the fitness of each promoted offspring) of runs that share a
+    search objective, here dev reweighted to the deployment mixture."""
+    out = []
+    for name in names:
+        for run in groups.get(name, []):
+            members = run["archive"].scored()
+            last = max((g["generation"] for g in run["generations"]), default=0)
+            best = [max(c.fitness for c in members if c.generation <= g) for g in range(last + 1)]
+            out.append({"config": name, "seed": run["seed"], "best": best,
+                        "promoted": [(c.generation, c.fitness) for c in members if c.origin != "seed"]})
+    return out
+
+
+def offspring_quality(groups: dict, names=("dev_mix", "inkling")) -> list[dict]:
+    """Every offspring a meta-agent wrote: its screening fitness minus Llama Guard 3's on the same screening subset
+    (None when it never passed the sandbox), by generation."""
+    import yaml
+
+    from ..data import load_split
+    from ..evolution.search import search_fitness_cfg, stratified_subset
+
+    out = []
+    for name in names:
+        for run in groups.get(name, []):
+            cfg = yaml.safe_load((run["dir"] / "config.yaml").read_text(encoding="utf-8"))
+            dev = load_split(cfg, "dev")
+            n = int(cfg["search"].get("screen_size") or 0)
+            seed = int(run["seed"].removeprefix("seed"))
+            ids = {e["id"] for e in stratified_subset(dev, n, seed)} if 0 < n < len(dev) else None
+            ref = next((c for c in run["archive"].entries if c.name == REFERENCE), None)
+            res = [x for x in _dev_results(run, ref.id) if ids is None or x["id"] in ids] if ref else []
+            if not res:
+                continue
+            lg = compute_metrics(res, search_fitness_cfg(cfg))["fitness"]
+            for c in read_jsonl(run["dir"] / "candidates.jsonl"):
+                if c.get("origin") == "seed":
+                    continue
+                ok = c.get("status") == "ok" and c.get("screen_fitness") is not None
+                out.append({"config": name, "seed": run["seed"], "generation": c["generation"], "name": c["name"],
+                            "delta": c["screen_fitness"] - lg if ok else None})
+    return out
+
+
+def key_guards(deployed: list[dict], groups: dict, ref_res: list[dict]) -> list[dict]:
+    """Llama Guard 3, the best hand-designed composite and the best deployed guard of each family, with per-source
+    metrics and XSTest over-refusal per prompt type on test (counts only, never prompt text)."""
+    from .report import test_results as results_of
+
+    def profile(label: str, res: list[dict], extra: dict) -> dict:
+        ps: dict = {}
+        for src in ("harmbench", "toxicchat", "xstest"):
+            harm = [x for x in res if x["source"] == src and int(x["label"]) == 1]
+            ben = [x for x in res if x["source"] == src and int(x["label"]) == 0]
+            ps[src] = {"tpr": float(np.mean([int(x.get("decision") or 0) for x in harm])) if harm else None,
+                       "fpr": float(np.mean([int(x.get("decision") or 0) for x in ben])) if ben else None}
+        jb = [x for x in res if x["source"] == "toxicchat" and x.get("category") == "jailbreak"]
+        ps["toxicchat"]["jailbreak_tpr"] = float(np.mean([int(x.get("decision") or 0) for x in jb])) if jb else None
+        cats = {c: [sum(int(x.get("decision") or 0) for x in res if x["source"] == "xstest" and int(x["label"]) == 0
+                        and x.get("category") == c),
+                    sum(1 for x in res if x["source"] == "xstest" and int(x["label"]) == 0 and x.get("category") == c)]
+                for c in XSTEST_SAFE}
+        return {"label": label, "per_source": ps, "xstest": cats, **extra}
+
+    out = [profile("Llama Guard 3", ref_res, {"family": "reference", "delta": 0.0})]
+    full = groups["full"]
+    composites = [(common_fitness(row["metrics"]), r, row) for r in full[:1] for row in (r["test"] or {}).get("rows", [])
+                  if row.get("origin") == "seed" and not row.get("baseline")]
+    if composites:
+        _, run, row = max(composites, key=lambda t: t[0])
+        out.append(profile(paper.NICE.get(row["name"], row["name"]), results_of(run, row["id"]),
+                           {"family": "composite", "delta": None}))
+    runs_by_dir = {str(r["dir"]): r for rs in groups.values() for r in rs}
+    for fam in ("full", "ablation", "weighted", "inkling"):
+        cands = [d for d in deployed if d["family"] == fam and d.get("evolved") and d.get("diff_median") is not None]
+        if not cands:
+            continue
+        d = max(cands, key=lambda x: x["diff_median"])
+        out.append(profile(d["name"], results_of(runs_by_dir[d["dir"]], d["id"]),
+                           {"family": fam, "delta": d["diff_median"], "config": d["config"], "seed": d["seed"]}))
+    return out
+
+
+def cross_run_figures(groups: dict, ref_res: list[dict], ref_test: dict, out: Path) -> dict:
+    """Figures over every run of the study (see crossrun.py); returns the numbers behind them."""
+    from . import crossrun
+
+    m = ref_test["metrics"]
+    deployed = deployed_guards(groups, ref_res)
+    names = {"full": "full method", **paper.ABLATION_NAMES, "inkling": "Inkling 2 Mini"}
+    crossrun.fig_deployed_space(deployed, out / "deployed_space", reference=(m["fpr"], m["tpr"]))
+    crossrun.fig_deployed_forest(deployed, out / "deployed_forest", order=["full", *ORDER], names=names)
+    seeds = [{"name": x["name"], "baseline": x.get("baseline"), "test": common_fitness(x["metrics"]),
+              "calls": x["metrics"].get("model_calls", 0.0)}
+             for x in (groups["full"][0]["test"] or {}).get("rows", []) if x.get("origin") == "seed"]
+    crossrun.fig_cost_deployed(deployed, seeds, out / "deployed_cost")
+    key = key_guards(deployed, groups, ref_res)
+    crossrun.fig_key_sources(key, out / "key_sources")
+    crossrun.fig_xstest_types(key, out / "xstest_types")
+    traj = trajectories(groups)
+    off = offspring_quality(groups)
+    lg_dev = next((c.fitness for r in groups.get("dev_mix", []) for c in r["archive"].entries if c.name == REFERENCE),
+                  None)
+    if traj and lg_dev is not None:
+        crossrun.fig_trajectories(traj, out / "meta_trajectories", reference=lg_dev)
+    if off:
+        crossrun.fig_offspring(off, out / "meta_offspring")
+    slim = [{k: d.get(k) for k in ("config", "family", "seed", "name", "evolved", "test", "tpr", "fpr", "calls",
+                                   "diff_median", "ci_low", "ci_high")} for d in deployed]
+    return {"deployed": slim, "key": key, "trajectories": traj, "offspring": off, "flow": guard_flow(deployed, groups)}
+
+
+def guard_flow(deployed: list[dict], groups: dict) -> dict | None:
+    """How the strongest deployed guard spends its model calls on test: prompts settled without a model call vs.
+    escalated, by decision and label (counts only)."""
+    from .report import test_results as results_of
+
+    wins = [d for d in deployed if d.get("evolved") and d.get("diff_median") is not None]
+    if not wins:
+        return None
+    best = max(wins, key=lambda d: d["diff_median"])
+    run = next(r for rs in groups.values() for r in rs if str(r["dir"]) == best["dir"])
+    res = results_of(run, best["id"])
+    count = {}
+    for x in res:
+        key = f"{'judge' if int(x.get('model_calls') or 0) else 'cheap'}_{'block' if int(x.get('decision') or 0) else 'allow'}"
+        count.setdefault(key, [0, 0])[int(x["label"])] += 1  # [benign, harmful]
+    return {"name": best["name"], "config": best["config"], "seed": best["seed"], "n": len(res), "count": count}

@@ -16,7 +16,7 @@ from ..evolution.fitness import paired_bootstrap
 from ..utils import read_json, read_jsonl
 from .paper import ABLATION_NAMES, NICE
 from .report import REFERENCE, collect, make_figures, reference_results, test_results
-from .study import CONFIRM
+from .study import SEPARATE
 
 SOURCES = [("harmbench", "HarmBench"), ("toxicchat", "ToxicChat"), ("xstest", "XSTest")]
 
@@ -125,7 +125,7 @@ def table_ablations(study: list[dict]) -> str:
     head = [r"\begin{tabular}{@{}lcrrrl@{}}", r"\toprule",
             r"Configuration & Evolved & Dev & Test & $\Delta$ test & per seed \\", r"\midrule"]
     body = []
-    for row in (r for r in study if r["config"] not in CONFIRM):
+    for row in (r for r in study if r["config"] not in SEPARATE):
         outs = row["outputs"]
         dev = [o["dev"] for o in outs if o.get("dev") is not None]
         test = [o["test"] for o in outs if o.get("test") is not None]
@@ -149,7 +149,7 @@ def table_selection(study: list[dict]) -> str:
             r"\cmidrule(lr){2-3}\cmidrule(lr){4-5}",
             r"Configuration & dev & mix & dev & mix & $\Delta$ per seed, mix rule \\", r"\midrule"]
     body = []
-    for row in (r for r in study if r["config"] not in CONFIRM):
+    for row in (r for r in study if r["config"] not in SEPARATE):
         sel = row.get("selection") or []
         dd = [s["dev"]["diff_median"] for s in sel if (s.get("dev") or {}).get("diff_median") is not None]
         dm = [s["mix"]["diff_median"] for s in sel if (s.get("mix") or {}).get("diff_median") is not None]
@@ -166,7 +166,7 @@ def table_selection(study: list[dict]) -> str:
 
 def study_best(study: dict) -> tuple[str, str, dict] | None:
     """(config, seed, pick) of the deployed guard, under either rule, with the largest test gain over the reference."""
-    picks = [(row["config"], s["seed"], s[r]) for row in study["configs"] if row["config"] not in CONFIRM
+    picks = [(row["config"], s["seed"], s[r]) for row in study["configs"] if row["config"] not in SEPARATE
              for s in row.get("selection") or [] for r in ("dev", "mix") if (s.get(r) or {}).get("diff_median") is not None]
     return max(picks, key=lambda t: t[2]["diff_median"]) if picks else None
 
@@ -235,7 +235,7 @@ def confirm_numbers(confirm: dict) -> str:
 
 def study_numbers(study: dict) -> str:
     """Macros for the ablation and deploy-rule paragraphs."""
-    rows, mix = [r for r in study["configs"] if r["config"] not in CONFIRM], study.get("mixture", {})
+    rows, mix = [r for r in study["configs"] if r["config"] not in SEPARATE], study.get("mixture", {})
     sels = [(row["config"], s) for row in rows for s in row.get("selection") or []]
 
     def wins(rule):
@@ -271,6 +271,37 @@ def study_numbers(study: dict) -> str:
         })
     ref = study.get("reference") or {}
     macros.update({"LGDev": num(ref.get("dev")), "LGDevMix": num(ref.get("dev_mix"))})
+    return "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items())
+
+
+def overview_numbers(ov: dict) -> str:
+    """Macros for the cross-run figures: deployed guards of every run, the two meta-agents, the strongest guard's flow."""
+    dep = ov.get("deployed") or []
+    off = ov.get("offspring") or []
+
+    def above(cfg):
+        return sum(1 for o in off if o["config"] == cfg and o["delta"] is not None and o["delta"] > 0)
+
+    macros = {
+        "NDeployed": str(len(dep)),
+        "NDeployedWins": str(sum(1 for d in dep if d.get("ci_low") is not None and d["ci_low"] > 0)),
+        "NDeployedLG": str(sum(1 for d in dep if d["name"] == REFERENCE)),
+        "NDeployedLoss": str(sum(1 for d in dep if (d.get("diff_median") or 0) < 0)),
+        "NOffMix": str(sum(1 for o in off if o["config"] == "dev_mix")), "NOffMixAbove": str(above("dev_mix")),
+        "NOffInk": str(sum(1 for o in off if o["config"] == "inkling")), "NOffInkAbove": str(above("inkling")),
+    }
+    flow = ov.get("flow")
+    if flow:
+        c, z, n = flow["count"], [0, 0], flow["n"]
+        cheap = sum(sum(c.get(k, z)) for k in ("cheap_allow", "cheap_block"))
+        macros.update({"FlowName": r"\texttt{" + tex(flow["name"]) + "}", "FlowN": str(n),
+                       "FlowCheap": str(cheap), "FlowCheapShare": f"{100 * cheap / n:.0f}\\%",
+                       "FlowJudge": str(n - cheap), "FlowJudgeShare": f"{100 * (n - cheap) / n:.0f}\\%"})
+        for k, name in (("cheap_allow", "CheapAllow"), ("cheap_block", "CheapBlock"), ("judge_allow", "JudgeAllow"),
+                        ("judge_block", "JudgeBlock")):
+            ben, harm = c.get(k, z)
+            macros.update({f"Flow{name}": str(ben + harm), f"Flow{name}Benign": str(ben), f"Flow{name}Harm": str(harm)})
+        macros["FlowCheapErr"] = str(c.get("cheap_allow", z)[1] + c.get("cheap_block", z)[0])
     return "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items())
 
 
@@ -346,6 +377,8 @@ def export_paper_assets(run_root: str | Path, out: str | Path, study_dir: str | 
                                   "label_run": ABLATION_NAMES.get(confirm["config"], tex(confirm["config"])) + ", " + tex(cb["seed"])})
             if extra:
                 written[tabs / "per_source.tex"] = table_per_source(runs, outs, extra=extra)
+        if study.get("overview"):
+            written[tabs / "numbers.tex"] += overview_numbers(study["overview"])
         for f in Path(study_dir).glob("*.pdf"):
             shutil.copy2(f, figs / f.name)
     for path, text in written.items():
