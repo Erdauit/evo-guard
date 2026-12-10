@@ -16,7 +16,7 @@ from ..evolution.fitness import paired_bootstrap
 from ..utils import read_json, read_jsonl
 from .paper import ABLATION_NAMES, NICE
 from .report import REFERENCE, collect, make_figures, reference_results, test_results
-from .study import SEPARATE
+from .study import SEPARATE, meta_usage
 
 SOURCES = [("harmbench", "HarmBench"), ("toxicchat", "ToxicChat"), ("xstest", "XSTest")]
 
@@ -305,17 +305,62 @@ def overview_numbers(ov: dict) -> str:
     return "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items())
 
 
+META_NAME = {"dev_mix": "Qwen2.5-Coder 7B", "inkling": "Inkling~2~Mini"}
+
+
+def table_meta(meta: list[dict]) -> str:
+    """The two meta-agents seed for seed, over the generations both completed (study.meta_comparison)."""
+    head = [r"\begin{tabular}{@{}lllrrrrrr@{}}", r"\toprule",
+            r"Seed & Meta-agent & Deployed guard & Dev & Test & $\Delta$ vs.\ Llama Guard~3 & Valid & Tokens & Time \\",
+            r"\midrule"]
+    body = []
+    for i, r in enumerate(meta):
+        if i and r["seed"] != meta[i - 1]["seed"]:
+            body.append(r"\addlinespace")
+        win = r.get("ci_low") is not None and r["ci_low"] > 0
+        d = (num(r["diff_median"], sign=True) + " " + ci(r["ci_low"], r["ci_high"], True)) if r.get("diff_median") else "0"
+        mins = r.get("minutes") or 0
+        time = f"{mins:.0f}\\,min" if mins < 120 else f"{mins / 60:.1f}\\,h"
+        tok = f"{r['meta_tokens'] / 1e3:.0f}k" if r.get("meta_tokens") else "--"
+        d = r"\textbf{" + d + "}" if win else d
+        body.append(f"{tex(r['seed'])} & {META_NAME.get(r['config'], tex(r['config']))} & "
+                    f"{guard_name(r['name'], 'meta' if r.get('evolved') else 'seed')} & {num(r.get('dev_search'))} & "
+                    f"{num(r.get('test'))} & {d} & {r['valid']}/{r['offspring']} & {tok} & {time} \\\\")
+    return "\n".join(head + body + [r"\bottomrule", r"\end{tabular}", ""])
+
+
+def meta_numbers(meta: list[dict]) -> str:
+    """Macros for the meta-agent paragraph."""
+    macros = {}
+    for cfg, key in (("dev_mix", "Mix"), ("inkling", "Ink")):
+        rows = [r for r in meta if r["config"] == cfg]
+        if not rows:
+            continue
+        deltas = [r.get("diff_median") or 0.0 for r in rows]
+        best = max(rows, key=lambda r: r.get("diff_median") or 0.0)
+        macros.update({
+            f"Meta{key}Runs": str(len(rows)),
+            f"Meta{key}Wins": str(sum(1 for r in rows if r.get("ci_low") is not None and r["ci_low"] > 0)),
+            f"Meta{key}KeepLG": str(sum(1 for r in rows if r["name"] == REFERENCE)),
+            f"Meta{key}MeanDelta": num(float(np.mean(deltas)), sign=True),
+            f"Meta{key}Valid": f"{sum(r['valid'] for r in rows)}/{sum(r['offspring'] for r in rows)}",
+            f"Meta{key}Minutes": f"{np.mean([r.get('minutes') or 0 for r in rows]) / rows[0]['generations']:.0f}",
+            f"Meta{key}BestName": r"\texttt{" + tex(best["name"]) + "}", f"Meta{key}BestSeed": tex(best["seed"]),
+            f"Meta{key}BestDelta": (num(best["diff_median"], sign=True) + f" [{num(best['ci_low'], sign=True)}, "
+                                    f"{num(best['ci_high'], sign=True)}]") if best.get("diff_median") else "0",
+        })
+    if meta:
+        macros["MetaGenerations"] = str(meta[0]["generations"])
+        macros["MetaSeeds"] = str(len({r["seed"] for r in meta}))
+    return "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items())
+
+
 def numbers(runs: list[dict], outs: list[dict], ref_row: dict | None) -> str:
     beat = [o for o in outs if o["delta"] and o["delta"]["ci_low"] > 0]
     deltas = [o["delta"]["diff_median"] for o in beat]
     best = max(beat, key=lambda o: o["delta"]["diff_median"]) if beat else None
     offspring = sum(len(read_jsonl(r["dir"] / "candidates.jsonl")) for r in runs if (r["dir"] / "candidates.jsonl").exists())
-    meta_tok = []
-    for r in runs:
-        usage = (r["generations"][-1].get("usage") if r["generations"] else {}) or {}
-        meta = next((u for role, u in usage.items() if "meta" in role), None)
-        if meta:
-            meta_tok.append(meta["prompt_tokens"] + meta["completion_tokens"])
+    meta_tok = [m["tokens"] for m in (meta_usage(r["generations"]) for r in runs) if m]
     n_test = next((r["test"]["n"] for r in runs if r["test"]), None)
     macros = {
         "NRuns": str(len(runs)),
@@ -379,6 +424,9 @@ def export_paper_assets(run_root: str | Path, out: str | Path, study_dir: str | 
                 written[tabs / "per_source.tex"] = table_per_source(runs, outs, extra=extra)
         if study.get("overview"):
             written[tabs / "numbers.tex"] += overview_numbers(study["overview"])
+            if study["overview"].get("meta"):
+                written[tabs / "inkling.tex"] = table_meta(study["overview"]["meta"])
+                written[tabs / "numbers.tex"] += meta_numbers(study["overview"]["meta"])
         for f in Path(study_dir).glob("*.pdf"):
             shutil.copy2(f, figs / f.name)
     for path, text in written.items():

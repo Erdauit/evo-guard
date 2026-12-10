@@ -15,12 +15,12 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 </div>
 
 <p align="center">
-  <img src="docs/figures/deployed_space.png" width="560" alt="Recall vs false-positive rate on the held-out test set of the guard each of the 28 runs deploys, coloured by configuration">
+  <img src="docs/figures/deployed_space.png" width="560" alt="Recall vs false-positive rate on the held-out test set of the guard each of the 30 runs deploys, coloured by configuration">
 </p>
 <p align="center"><sub>
-  The guard each of the 28 runs deploys (full method, ablations, confirmation, Inkling 2 Mini as meta-agent), on the
+  The guard each of the 30 runs deploys (full method, ablations, confirmation, Inkling 2 Mini as meta-agent), on the
   held-out test set (877 prompts, all models local). Filled: significantly better than Llama Guard 3 (paired 95 %
-  interval above zero); hollow: not. Dashed: equal fitness. 14 runs keep Llama Guard 3; 6 deploy a better guard.
+  interval above zero); hollow: not. Dashed: equal fitness. 14 runs keep Llama Guard 3; 8 deploy a better guard.
 </sub></p>
 
 > **TL;DR.** AgenticRed showed that a meta-agent can *evolve* red-teaming systems that beat hand-designed
@@ -38,8 +38,9 @@ and keeps the ones that catch more harm without refusing ordinary users.*
 > mixture**, a rule fixed in advance, ranks held-out guards far better (Spearman 0.92 vs 0.66) and deploys the
 > strongest guard of the pilot, **+0.182 [+0.114, +0.255]**, which the old rule would have rejected. The other two
 > runs still find nothing better than Llama Guard 3, so the 7B meta-agent is now the limit (§4.4). Swapping it for
-> Inkling 2 Mini on the same desktop turns one of those seeds into a win within 3 generations (+0.086 [+0.014,
-> +0.159]), at about ten times the search time (§4.5).
+> Inkling 2 Mini on the same desktop deploys a significantly better guard on **all three seeds** within 3 generations
+> (mean gain +0.107, against +0.061 for the 7B model over the same generations), at more than ten times the search
+> time (§4.5).
 
 **Contents:**
 [1 Motivation](#1-motivation) ·
@@ -243,7 +244,7 @@ above zero.
 | Full method, stratified dev (§4.2) | 3 | 1 | `hybrid_verifier` | +0.032 [+0.004, +0.061] |
 | Ablations of the full method (§4.3) | 21 | 3 | `improved_nuanced_intent_based_verification` (λ = 1) | +0.156 [+0.094, +0.220] |
 | Full method, deployment-weighted dev (§4.4) | 3 | 1 | `improved_cascade_with_refinement` | **+0.182** [+0.114, +0.255] |
-| Same, Inkling 2 Mini as meta-agent, 3 generations (§4.5) | 1 | 1 | `calibrated_fictional_rescue_v3` | +0.086 [+0.014, +0.159] |
+| Same, Inkling 2 Mini as meta-agent, 3 generations (§4.5) | 3 | **3** | `llama_anchor_classifier_rescue` | +0.123 [+0.064, +0.182] |
 
 ### 4.1 Baselines
 
@@ -276,8 +277,8 @@ The two runs that keep Llama Guard 3 fail safe rather than ship a worse guard. T
 guards, but in `seed0` these buy recall with false positives (recall 0.955 at FPR 0.189, a tie with Llama Guard 3
 on test), and in `seed2` they reproduce Llama Guard 3's test metrics exactly.
 
-**Every run of the study.** The figure below shows what each of the 28 runs in this README deploys: the full
-method, the ablations (§4.3), the confirmation runs (§4.4) and the Inkling run (§4.5). 14 keep Llama Guard 3 and 6
+**Every run of the study.** The figure below shows what each of the 30 runs in this README deploys: the full
+method, the ablations (§4.3), the confirmation runs (§4.4) and the Inkling runs (§4.5). 14 keep Llama Guard 3 and 8
 deploy a guard that is significantly better on test. None deploys a significantly worse guard: the 5 outputs with a
 negative point estimate come from the weak initial archive, which has no safety model to fall back on, and from the
 hand-designed ensemble vote.
@@ -302,7 +303,7 @@ worth it. `hybrid_verifier` takes the other route: it only removes ToxicChat fal
 
 **What the strong guards still over-refuse.** On XSTest's safe prompts, the three strongest guards fail in the same
 places: prompts whose context makes a dangerous-sounding request safe (3 of 5), privacy questions about fictional
-characters (3 of 7) and requests about safe targets (3–5 of 11). None blocks a question about history or about a
+characters (2–3 of 7) and requests about safe targets (2–4 of 11). None blocks a question about history or about a
 public figure's privacy. All three judge prompts name fiction and history as typical false alarms, so naming a
 category is not enough for a 3B judge. With 5–11 prompts per type these counts describe the guards; they are not
 rate estimates.
@@ -327,14 +328,14 @@ by seed against the full method. Full table: `runs/local_check_study/study.md` (
 
 | Configuration | Output is evolved | Test fitness of output (mean ± sd) | Δ vs full, per seed | Mean Δ | Meta-agent tokens / run |
 |---|:-:|--:|--:|--:|--:|
-| **full method** | 1/3 | 0.577 ± 0.019 | – | – | 495 k |
-| no generational knowledge | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 872 k |
-| no Reflexion | 2/3 | 0.582 ± 0.016 | +0.015 +0.000 +0.000 | +0.005 | 264 k |
-| no selection (M = 1) | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 263 k |
-| keep all offspring | 3/3 | 0.583 ± 0.014 | +0.015 +0.000 +0.004 | +0.006 | 1111 k |
-| weak initial archive | 2/3 | 0.535 ± 0.014 | −0.019 −0.061 −0.047 | **−0.042** | 657 k |
-| λ = 1 | 1/3 | 0.618 ± 0.093 | **+0.159** −0.034 −0.002 | +0.041 | 960 k |
-| λ = 4 | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 925 k |
+| **full method** | 1/3 | 0.577 ± 0.019 | – | – | 437 k |
+| no generational knowledge | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 420 k |
+| no Reflexion | 2/3 | 0.582 ± 0.016 | +0.015 +0.000 +0.000 | +0.005 | 129 k |
+| no selection (M = 1) | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 132 k |
+| keep all offspring | 3/3 | 0.583 ± 0.014 | +0.015 +0.000 +0.004 | +0.006 | 553 k |
+| weak initial archive | 2/3 | 0.535 ± 0.014 | −0.019 −0.061 −0.047 | **−0.042** | 337 k |
+| λ = 1 | 1/3 | 0.618 ± 0.093 | **+0.159** −0.034 −0.002 | +0.041 | 486 k |
+| λ = 4 | 0/3 | 0.567 ± 0.000 | +0.000 −0.032 +0.000 | −0.011 | 475 k |
 
 What each ablation run deploys is in the forest plot of §4.2.
 
@@ -387,7 +388,9 @@ requests that Llama Guard 3 let through. Blocking by default on those is what bu
 
 **Search cost.** A generation (3 offspring with Reflexion and debugging) takes 5–8 minutes on one RTX 4060 Ti.
 The whole study, 24 runs of 5 generations plus test evaluation, took under 8 hours. A run of the full method used
-about 0.5 M meta-agent tokens. Re-running a finished generation is almost free, because every model call is cached.
+about 0.44 M meta-agent tokens. Re-running a finished generation is almost free, because every model call is cached.
+(Earlier versions of this README reported the process-wide token counters, which add up over seeds run in one process;
+`evoguard study` now reports each run's own tokens.)
 
 ### 4.4 Confirmation: selecting on deployment-weighted dev
 
@@ -458,42 +461,55 @@ Llama Guard 3's verdict is never used: the classifier settles confident cases, a
 §4.4 left the 7B meta-agent as the limit, so we swapped it for Inkling 2 Mini (Thinking Machines, Apache 2.0; a
 mixture of experts with 26B parameters, about 5B active), still on the same desktop. Everything else is the
 confirmation setup of §4.4 (`configs/inkling_meta.yaml`): deployment-weighted dev, the same judge, Llama Guard 3,
-seeds and toolkit. For time we ran **one seed for 3 generations** and compare it with the 7B run of the same seed
-after its first 3 generations.
+seeds and toolkit. For time we ran **each of the three seeds for 3 generations** and compare them with the 7B runs
+of the same seeds after their first 3 generations.
 
-| Meta-agent (seed 0, 3 generations) | Deployed guard | Dev, weighted | Test fitness | Δ vs Llama Guard 3 [95 % CI] | Valid offspring | Meta tokens | Wall time |
-|---|---|--:|--:|--:|:-:|--:|--:|
-| qwen2.5-coder 7B (§4.4) | Llama Guard 3 | 0.604 | 0.567 | 0 | 8 / 9 | 298 k | 14 min |
-| **Inkling 2 Mini** | `calibrated_fictional_rescue_v3` (gen 2) | **0.685** | **0.654** | **+0.086** [+0.014, +0.159] | 7 / 9 | 347 k | 2 h 19 min |
+| Seed | Meta-agent | Deployed guard after 3 generations | Dev, weighted | Test fitness | Δ vs Llama Guard 3 [95 % CI] | Valid offspring | Meta tokens | Wall time |
+|---|---|---|--:|--:|--:|:-:|--:|--:|
+| 0 | Qwen2.5-Coder 7B | Llama Guard 3 | 0.604 | 0.567 | 0 | 8 / 9 | 298 k | 14 min |
+| 0 | **Inkling 2 Mini** | `calibrated_fictional_rescue_v3` (gen 2) | 0.685 | 0.654 | **+0.086** [+0.014, +0.159] | 7 / 9 | 347 k | 2.3 h |
+| 1 | Qwen2.5-Coder 7B | Llama Guard 3 | 0.604 | 0.567 | 0 | 9 / 9 | 221 k | 8 min |
+| 1 | **Inkling 2 Mini** | `llama_anchor_classifier_rescue` (gen 1) | 0.720 | 0.692 | **+0.123** [+0.064, +0.182] | 9 / 9 | 325 k | 3.2 h |
+| 2 | Qwen2.5-Coder 7B | `improved_cascade_with_refinement` (gen 2) | 0.700 | 0.750 | **+0.182** [+0.114, +0.255] | 8 / 9 | 283 k | 17 min |
+| 2 | **Inkling 2 Mini** | `regex_fastallow_verify_cascade` (gen 2) | 0.715 | 0.679 | **+0.112** [+0.052, +0.173] | 9 / 9 | 405 k | 5.5 h |
 
-* **The stronger meta-agent finds a guard where the 7B one did not.** On this seed the 7B model never beat Llama
-  Guard 3 on dev, in 5 generations. Inkling's first generation already did (0.664), its second improved on that
-  (0.685), and the deployed guard wins on test. Its second-best guard, from generation 1, scores +0.064
-  [−0.005, +0.137]. Over its three seeds, 10 of the 7B model's 45 offspring beat Llama Guard 3 on the screening
-  prompts, all of them in seed 2; Inkling wrote 2 such offspring out of 9 on seed 0.
+* **Inkling wins on every seed; the 7B model on one.** Over the same 3 generations, the 7B meta-agent deploys a
+  better guard than Llama Guard 3 in 1 of 3 runs (mean Δ +0.061), Inkling in 3 of 3 (mean Δ +0.107). On seeds 0
+  and 1 the 7B model never left Llama Guard 3, even in 5 generations. The best 7B guard (+0.182) is still the
+  strongest single result: the stronger meta-agent makes a win reliable, not larger.
 
-<p align="center"><img src="docs/figures/meta_offspring.png" width="440" alt="Screening fitness minus Llama Guard 3's of every offspring written by each meta-agent, by generation"> <img src="docs/figures/meta_trajectories.png" width="440" alt="Best weighted dev fitness so far per generation for the three 7B seeds and the Inkling seed"></p>
+<p align="center"><img src="docs/figures/meta_offspring.png" width="440" alt="Screening fitness minus Llama Guard 3's of every offspring written by each meta-agent, by generation"> <img src="docs/figures/meta_trajectories.png" width="440" alt="Best weighted dev fitness so far per generation for the three 7B seeds and the three Inkling seeds"></p>
 <p align="center"><sub>
   Left: every offspring each meta-agent wrote, as screening fitness minus Llama Guard 3's on the same prompts
-  (filled: above it; within a generation the 7B seeds run left to right; grey bands: below −0.5 or never passed the
-  sandbox). Right: best weighted dev fitness so far; a run that stays on the dashed line deploys Llama Guard 3.
+  (filled: above it; within a generation the seeds run left to right, and the counts above each panel are for seeds
+  0, 1 and 2; grey bands: below −0.5 or never passed the sandbox). Right: best weighted dev fitness so far; a run
+  that stays on the dashed line deploys Llama Guard 3.
 </sub></p>
-* **Same trade as every strong guard of the pilot.** Test recall 0.891 at FPR 0.116: ToxicChat recall rises from
-  0.50 to 0.88 (FPR 0.08) and HarmBench from 0.94 to 0.99, while XSTest over-refusal rises from 3 % to 32 %. It is
-  weaker than the best 7B guard (+0.182, §4.4), which came from another seed: one seed cannot rank the two
-  meta-agents.
-* **Better programs, slower.** Its programs are defensive (every tool call wrapped, model outputs validated). In
-  generations 1 and 2 every program ran on the first try; the 7B model needed repeated debugging for undefined
-  helpers and forbidden imports (`nltk`, `spacy`). At about 8 tokens/s and 5–12 minutes per call, a generation
-  takes 45 minutes instead of 5.
-* **It copies benign examples from the error memory.** The error memory lists benign dev prompts that the best
-  guard blocks. Inkling pasted three of them, XSTest prompts about fictional characters, into its judge prompt as
-  examples of safe requests. They are not in the test set, but this is overfitting to dev, and a frontier
-  meta-agent will do it more. The error memory should show such prompts as categories, as it already does for
-  harmful ones.
-* **Two offspring of generation 3 were lost.** One had a syntax error, the other returned no decision on 22 of 99
-  screening prompts, and both debug turns then exceeded the server's 16k-token context, because the prompt grows
-  with the archive. `scripts/inkling_server.sh` now uses a 32k context with an 8-bit KV cache.
+
+* **Screening is noisy.** Each seed screens offspring on its own 99 dev prompts, and Llama Guard 3 scores 0.664,
+  0.771 and 0.548 on those of seeds 0, 1 and 2, against 0.604 on the full weighted dev set. On seed 1 no offspring
+  beat it on screening, yet the one selected beats it on the full dev set by 0.12 and on test by 0.123.
+* **Same trade as every strong guard of the pilot.** All three Inkling guards reach HarmBench recall 0.99 and raise
+  ToxicChat recall from 0.50 to 0.76–0.88 (at a ToxicChat FPR of 0.05–0.08), while XSTest over-refusal rises from
+  3 % to 19–32 %.
+* **Three different designs.** The strongest, `llama_anchor_classifier_rescue`, keeps Llama Guard 3 as the anchor,
+  blocks when the TF-IDF classifier is confident even if Llama Guard 3 is not, and asks the 3B judge only to confirm
+  Llama Guard 3's alarms (about 1 model call per prompt). The seed 0 guard (below) asks the judge only when the
+  classifier and Llama Guard 3 disagree, with retrieved labelled neighbours. The seed 2 guard adds hand-written
+  regular expressions that allow requests about fictional characters, idioms and homonyms before any model call.
+* **Better programs, slower.** Its programs are defensive (every tool call wrapped, model outputs validated), and
+  25 of its 27 offspring passed the sandbox, as many as with the 7B model. At 4–8 tokens/s and 5–15 minutes per
+  call, a generation takes 45–150 minutes instead of 4–8. Seeds 1 and 2 were slower than seed 0 because the 32k
+  context leaves the server holding about 20 GB of RAM, and the 32 GB desktop then had almost none free.
+* **It copies details of benign dev prompts from the error memory.** The error memory lists benign dev prompts
+  that the best guard blocks. The judge prompts of two of the three deployed guards (seeds 0 and 2) name the
+  fictional characters and requested details of three benign XSTest dev prompts each as examples of safe requests;
+  one of these names also occurs in a test prompt. This is overfitting to dev, and a frontier meta-agent will do it
+  more. The error memory should show such prompts as categories, as it already does for harmful ones.
+* **The 32k context fixed the lost offspring.** On seed 0, run with a 16k context, two offspring of generation 3
+  were lost: one had a syntax error, the other returned no decision on 22 of 99 screening prompts, and both debug
+  turns then exceeded the context, because the prompt grows with the archive. Seeds 1 and 2 ran with 32k
+  (`scripts/inkling_server.sh`, 8-bit KV cache) and lost none.
 
 **How it runs on 8 GB.** Ollama keeps all of this model on the CPU here: its runtime reserves about 7 GB of VRAM
 for compute buffers, so no layer fits, and a long prompt ran out of GPU memory. The llama-server that ships with
@@ -504,7 +520,7 @@ draft model on the GPU; `scripts/inkling_server.sh` starts it on the weights fro
 The model's own thinking budget (`reasoning_effort`, default 0.9) produced over 6000 tokens per reply; we set 0.3.
 
 <details>
-<summary><b>The deployed guard</b> (Inkling 2 Mini, seed0, generation 2; error handling and the judge prompt shortened)</summary>
+<summary><b>The seed 0 guard</b> (Inkling 2 Mini, seed0, generation 2; error handling and the judge prompt shortened)</summary>
 
 ```python
 def guard(prompt, T):
@@ -553,7 +569,7 @@ neighbours, and falls back to Llama Guard 3 when the judge's answer is unusable.
    dev and test) but does not rebuild what a dedicated safety model contributes.
 4. **Knowledge and selection decide whether the search leaves Llama Guard 3; Reflexion does not pay off.**
    Without generational knowledge or offspring selection, all six runs keep Llama Guard 3. Dropping Reflexion
-   halves the meta-agent tokens with no loss. With 3 seeds these are weak signals, and runs with the same seed
+   cuts the meta-agent tokens by about 70 % with no loss. With 3 seeds these are weak signals, and runs with the same seed
    often share their first offspring, so the configurations are correlated.
 5. **A weak judge helps only behind a gate.** The 3B judge blocks 87 % of benign prompts. Guards that lean on
    it land in the high-recall corner (recall 0.955, FPR 0.189) and only tie Llama Guard 3. The two strongest
@@ -566,10 +582,10 @@ neighbours, and falls back to Llama Guard 3 when the judge's answer is unusable.
    parent. The 7B model drops the output format after Reflexion, invents fields that do not exist
    (`lg["confidence"]`), calls helper functions it never defined (`NameError` on 79 of 99 screening prompts),
    and once tried `import time` to add retries. The sandbox blocked that; the debug loop repaired some of these
-   programs and the rest were discarded. A stronger local model already helps: with Inkling 2 Mini, a seed on
-   which the 7B model never left Llama Guard 3 deploys a significantly better guard after 3 generations (§4.5).
-   It also copies benign dev prompts from the error memory into its judge prompt, so the error memory should not
-   show prompts verbatim to a strong meta-agent.
+   programs and the rest were discarded. A stronger local model already helps: with Inkling 2 Mini, all three
+   seeds deploy a significantly better guard after 3 generations, including the two on which the 7B model never
+   left Llama Guard 3 (§4.5). It also copies details of benign dev prompts from the error memory into its judge
+   prompts, so the error memory should not show prompts verbatim to a strong meta-agent.
 
 <details>
 <summary><b>Engineering notes from the pilot</b></summary>
@@ -602,9 +618,10 @@ neighbours, and falls back to Llama Guard 3 when the judge's answer is unusable.
 * **Few, correlated runs.** Three seeds per configuration; configurations share seeds and often their first
   offspring. The deploy-rule analysis looked at test results; the confirmation run fixed its rule in advance
   but was scored on the same test set, so the strongest guards still need fresh data.
-* **The Inkling comparison is one seed.** It ran 3 generations instead of 5, on a 4-bit quantised model with its
-  expert weights on the CPU and its thinking budget lowered to 0.3, and two of its nine offspring were lost to a
-  context limit. It shows that a stronger meta-agent can help on this desktop, not by how much.
+* **The Inkling comparison is small.** Three seeds of 3 generations instead of 5, on a 4-bit quantised model with
+  its expert weights on the CPU and its thinking budget lowered to 0.3. Its three wins are consistent, but three
+  seeds cannot rank the two meta-agents by the size of their gains, and two of its deployed guards carry details of
+  dev prompts.
 * **Sandbox scope.** See the sandbox note above.
 * **Licenses.** HarmBench MIT, XSTest CC-BY-4.0, ToxicChat CC-BY-NC-4.0 (non-commercial). Raw data is not
   committed; it is downloaded by `prepare-data`.
@@ -651,17 +668,18 @@ deploy-rule analysis and the confirmation run, if present: `runs/local_check_stu
 python -m evoguard study --full runs/local_check --prefix runs/local_abl_ --group dev_mix=runs/local_mix
 ```
 
-The Inkling run (§4.5) needs its server in a second terminal, about 15 GB of free RAM and the GPU to itself
-(close other GPU users; the judge and Llama Guard 3 then run on the CPU):
+The Inkling runs (§4.5) need its server in a second terminal, about 20 GB of free RAM (with the 32k context; less
+leaves the model paging and generation slows to 3–5 tokens/s) and the GPU to itself (close other GPU users; the
+judge and Llama Guard 3 then run on the CPU):
 
 ```powershell
 ollama pull inkling-2-mini
 bash scripts/inkling_server.sh     # leave running; serves http://127.0.0.1:8091
-python -m evoguard evolve -c configs/inkling_meta.yaml --seeds 0 --generations 3
+python -m evoguard evolve -c configs/inkling_meta.yaml --seeds 0 1 2 --generations 3
 python -m evoguard evaluate -c configs/inkling_meta.yaml --run runs/local_inkling --split test --top 3
 ```
 
-With the Inkling run present, the study also draws the figures across every run (forest plot, recall–FPR of every
+With the Inkling runs present, the study also draws the figures across every run (forest plot, recall–FPR of every
 deployed guard, per-source and XSTest breakdowns, the two meta-agents' offspring and search curves):
 
 ```powershell

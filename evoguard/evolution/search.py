@@ -94,6 +94,7 @@ class Search:
         self.cfg = cfg
         self.seed = int(cfg.get("seed", 0) if seed is None else seed)
         self.cfg["seed"] = self.seed
+        self._usage_mark = GLOBAL_USAGE.snapshot()  # the tracker is process-wide; generation rows store differences
         self.scfg = cfg["search"]
         self.fcfg = search_fitness_cfg(cfg)
         self.kcfg = cfg["knowledge"]
@@ -245,6 +246,9 @@ class Search:
         (self.dir / "knowledge.md").write_text("\n".join(md), encoding="utf-8")
 
     def _gen_row(self, gen, offspring, promoted, archive: Archive, elapsed: float) -> dict:
+        usage = GLOBAL_USAGE.snapshot()
+        usage_gen = _usage_diff(usage, self._usage_mark)
+        self._usage_mark = usage
         best = archive.best()
         best_meta = archive.best(origin="meta")
         return {
@@ -256,7 +260,8 @@ class Search:
             "best_fitness": best.fitness if best else None,
             "best_discovered_fitness": best_meta.fitness if best_meta else None,
             "elapsed_s": round(elapsed, 1),
-            "usage": GLOBAL_USAGE.snapshot(),
+            "usage": usage,  # cumulative over the process, which may span several seeds or start at a resume
+            "usage_gen": usage_gen,  # this generation only (gen 0 and a resumed generation: since the run started)
         }
 
     def _summary(self, archive: Archive) -> dict:
@@ -274,6 +279,15 @@ class Search:
             "archive_size": len(archive.entries), "usage": GLOBAL_USAGE.snapshot(),
             "dev_target_mix": self.fcfg.get("target_mix"),
         }
+
+
+def _usage_diff(now: dict, mark: dict) -> dict:
+    """Per-role usage between two snapshots of the process-wide tracker."""
+    out = {}
+    for role, u in now.items():
+        m = mark.get(role, {})
+        out[role] = {k: (v - m.get(k, 0)) if isinstance(v, (int, float)) else v for k, v in u.items()}
+    return out
 
 
 def run_search(cfg: dict, seed: int | None = None, generations: int | None = None) -> dict:

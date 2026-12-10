@@ -237,7 +237,8 @@ def make_report(run_root: str | Path) -> Path:
         for role, u in usage.items():
             md.append(f"| {r['seed']} | {role} | {u['calls']} | {u['cached']} | {u['prompt_tokens']} | "
                       f"{u['completion_tokens']} | {u['cost_usd']:.2f} |")
-    md += ["", "_Usage counters restart when a run is resumed._"]
+    md += ["", "_Counters of the process at the run's last generation: seeds run in one process add up, and a resumed "
+           "run starts from zero. `python -m evoguard study` reports each run's own meta-agent tokens._"]
 
     (out / "report.md").write_text("\n".join(md), encoding="utf-8")
     write_json(out / "report_data.json", {

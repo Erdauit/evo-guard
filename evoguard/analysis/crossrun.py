@@ -292,30 +292,35 @@ def fig_xstest_types(key: list[dict], base: Path) -> None:
 
 # ----------------------------------------------------------------------------- the two meta-agents
 def fig_trajectories(traj: list[dict], base: Path, reference: float) -> None:
-    """Best weighted dev fitness so far per generation: the 7B meta-agent (3 seeds) against Inkling (1 seed)."""
+    """Best weighted dev fitness so far per generation: the 7B meta-agent against Inkling, one line per seed."""
     import matplotlib.pyplot as plt
 
     with paper_style():
         fig, ax = plt.subplots(figsize=(COL, 2.05))
         ax.axhline(reference, color=BASELINE, lw=0.7, ls=DASH, zorder=1)
         flat = [t for t in traj if t["config"] != "inkling" and max(t["best"]) <= reference + 1e-9]
+        ends = []  # (x, y, text, colour) of the direct labels at the end of each line
         for t in traj:
             fam = "inkling" if t["config"] == "inkling" else "weighted"
             st = FAMILY_STYLE[fam]
             g = np.arange(len(t["best"]))
             ax.plot(g, t["best"], color=st["color"], marker=st["marker"], ms=3, mec="white", mew=0.3,
                     lw=1.4 if fam == "inkling" else 0.9, zorder=3 if fam == "inkling" else 2)
-            if t in flat:
-                continue
-            who = "Inkling 2 Mini" if fam == "inkling" else "7B"
-            ax.annotate(f"{who}, seed {t['seed'].removeprefix('seed')}", (g[-1], t["best"][-1]), xytext=(4, 0),
-                        textcoords="offset points", fontsize=5.5, va="center", color=st["color"])
+            if t not in flat:
+                who = "Inkling 2 Mini" if fam == "inkling" else "7B"
+                ends.append((g[-1], t["best"][-1], f"{who}, seed {t['seed'].removeprefix('seed')}", st["color"]))
         if flat:
             seeds = " and ".join(t["seed"].removeprefix("seed") for t in flat)
             ax.text(len(flat[0]["best"]) - 1, reference + 0.003, f"7B, seeds {seeds}: nothing beats Llama Guard 3 "
                     "(dashed)", fontsize=5.5, ha="right", va="bottom", color=EVOLVED)
         ax.set_xlim(-0.2, max(len(t["best"]) for t in traj) - 1 + 1.3)
-        ax.set_ylim(reference - 0.012, None)
+        ax.set_ylim(reference - 0.012, max(max(t["best"]) for t in traj) + 0.008)
+        lo, hi = ax.get_ylim()
+        for x in sorted({e[0] for e in ends}):  # labels that end at the same generation are kept apart
+            y = None
+            for ex, ey, text, colour in sorted((e for e in ends if e[0] == x), key=lambda e: -e[1]):
+                y = ey if y is None else min(ey, y - 0.055 * (hi - lo))
+                ax.text(ex + 0.12, y, text, fontsize=5.5, va="center", color=colour)
         ax.set_xlabel("Generation")
         ax.set_ylabel("Best weighted dev fitness so far")
         ax.xaxis.set_minor_locator(plt.NullLocator())
@@ -359,9 +364,8 @@ def fig_offspring(off: list[dict], base: Path) -> None:
             for sd in seeds:
                 mine = [o for o in sel if o["seed"] == sd]
                 counts.append(f"{sum(o['delta'] is not None and o['delta'] > 0 for o in mine)}/{len(mine)}")
-            nums = ", ".join(s.removeprefix("seed") for s in seeds)
-            ax.set_title(f"{title}\nabove LG3: {', '.join(counts)} (seed{'s' if len(seeds) > 1 else ''} {nums})",
-                         fontsize=6)
+            # offspring above Llama Guard 3, per seed in seed order (the caption says so)
+            ax.set_title(f"{title}\nabove LG3: {' | '.join(counts)}", fontsize=6)
             gens = sorted({o["generation"] for o in sel})
             ax.set_xticks(gens)
             ax.xaxis.set_minor_locator(plt.NullLocator())

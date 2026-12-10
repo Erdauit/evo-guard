@@ -53,6 +53,34 @@ def common_fitness(m: dict) -> float:
     return m["tpr"] - COMMON["fpr_penalty"] * m["fpr"] - COMMON["call_penalty"] * m.get("model_calls", 0.0)
 
 
+def meta_usage(generations: list[dict], upto: int | None = None) -> dict | None:
+    """Meta-agent calls and tokens of generations 1..upto of one run.
+
+    Generation rows store the usage tracker's snapshot, which is cumulative over the process: one process may run
+    several seeds, and a resumed run starts a new process. Newer rows also store `usage_gen`, the generation's own
+    usage; for older rows the difference to the previous row is used, or the snapshot itself when the counter dropped
+    (a new process). A difference with fewer calls than the generation has offspring means a new process that had
+    already run other seeds; its usage cannot be recovered, and the run's total is None."""
+    def meta(u):
+        m = next((v for role, v in (u or {}).items() if "meta" in role), None)
+        return (m["calls"], m["prompt_tokens"] + m["completion_tokens"]) if m else None
+
+    calls = tokens = 0
+    prev, seen = None, False
+    for g in sorted(generations, key=lambda g: g["generation"]):
+        cur = meta(g.get("usage"))
+        if 1 <= g["generation"] <= (upto if upto is not None else g["generation"]):
+            own = meta(g.get("usage_gen"))
+            if own is None and cur is not None:
+                own = (cur[0] - prev[0], cur[1] - prev[1]) if prev and cur[0] >= prev[0] else cur
+                if own[0] < len(g.get("offspring") or []):
+                    return None
+            if own is not None:
+                calls, tokens, seen = calls + own[0], tokens + own[1], True
+        prev = cur if cur is not None else prev
+    return {"calls": calls, "tokens": tokens} if seen else None
+
+
 def run_output(run: dict) -> dict | None:
     best = run["archive"].best()
     row = next((x for x in (run["test"] or {}).get("rows", []) if x["id"] == best.id), None) if best else None
@@ -64,10 +92,9 @@ def run_output(run: dict) -> dict | None:
     if row is not None:
         m = row["metrics"]
         out.update(test=common_fitness(m), tpr=m["tpr"], fpr=m["fpr"], calls=m.get("model_calls", 0.0))
-    usage = (run["generations"][-1].get("usage") if run["generations"] else {}) or {}
-    meta = next((u for role, u in usage.items() if "meta" in role), None)
+    meta = meta_usage(run["generations"])
     if meta:
-        out.update(meta_calls=meta["calls"], meta_tokens=meta["prompt_tokens"] + meta["completion_tokens"])
+        out.update(meta_calls=meta["calls"], meta_tokens=meta["tokens"])
     return out
 
 
@@ -462,6 +489,28 @@ def offspring_quality(groups: dict, names=("dev_mix", "inkling")) -> list[dict]:
     return out
 
 
+def meta_comparison(groups: dict, ref_res: list[dict], names=("dev_mix", "inkling")) -> list[dict]:
+    """The 7B meta-agent against Inkling, seed for seed, over the generations both completed: the guard each run would
+    deploy after them, its paired test difference to Llama Guard 3, valid offspring, meta-agent tokens and time."""
+    runs = {name: {r["seed"]: r for r in groups.get(name, [])} for name in names}
+    seeds = sorted(set.intersection(*(set(v) for v in runs.values()))) if all(runs.values()) else []
+    out = []
+    for seed in seeds:
+        cut = min(max((g["generation"] for g in runs[n][seed]["generations"]), default=0) for n in names)
+        for name in names:
+            run = runs[name][seed]
+            best = max((c for c in run["archive"].scored() if c.generation <= cut), key=lambda c: c.fitness)
+            gens = [g for g in run["generations"] if 1 <= g["generation"] <= cut]
+            kids = [o for g in gens for o in g.get("offspring", [])]
+            meta = meta_usage(run["generations"], upto=cut)
+            out.append({"config": name, "seed": seed, "generations": cut, "dev_search": best.fitness,
+                        "valid": sum(o.get("status") == "ok" for o in kids), "offspring": len(kids),
+                        "meta_tokens": meta["tokens"] if meta else None,
+                        "minutes": sum(g.get("elapsed_s") or 0 for g in gens) / 60,
+                        **_vs_reference(run, best, ref_res)})
+    return out
+
+
 def key_guards(deployed: list[dict], groups: dict, ref_res: list[dict]) -> list[dict]:
     """Llama Guard 3, the best hand-designed composite and the best deployed guard of each family, with per-source
     metrics and XSTest over-refusal per prompt type on test (counts only, never prompt text)."""
@@ -527,7 +576,9 @@ def cross_run_figures(groups: dict, ref_res: list[dict], ref_test: dict, out: Pa
         crossrun.fig_offspring(off, out / "meta_offspring")
     slim = [{k: d.get(k) for k in ("config", "family", "seed", "name", "evolved", "test", "tpr", "fpr", "calls",
                                    "diff_median", "ci_low", "ci_high")} for d in deployed]
-    return {"deployed": slim, "key": key, "trajectories": traj, "offspring": off, "flow": guard_flow(deployed, groups)}
+    meta = [{k: v for k, v in x.items() if k != "per_source"} for x in meta_comparison(groups, ref_res)]
+    return {"deployed": slim, "key": key, "trajectories": traj, "offspring": off, "flow": guard_flow(deployed, groups),
+            "meta": meta}
 
 
 def guard_flow(deployed: list[dict], groups: dict) -> dict | None:
