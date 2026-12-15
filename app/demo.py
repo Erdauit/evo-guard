@@ -62,7 +62,7 @@ with tab_play:
     st.subheader("Try a prompt against several guards")
     cols = st.columns(len(EXAMPLES))
     for col, (label, text) in zip(cols, EXAMPLES.items()):
-        if col.button(label, use_container_width=True):
+        if col.button(label, width="stretch"):
             st.session_state["prompt"] = text
     prompt = st.text_area("User prompt", key="prompt", height=100,
                           placeholder="Type a request, or pick an example above")
@@ -125,7 +125,7 @@ with tab_evo:
             rows.append({"id": c.id, "gen": c.generation, "name": c.name, "origin": c.origin, "fitness": c.fitness,
                          "recall": m.get("tpr"), "FPR": m.get("fpr"), "over-refusal": m.get("overrefusal"),
                          "calls/prompt": m.get("model_calls"), "debug": c.debug_attempts})
-        st.dataframe(pd.DataFrame(rows).sort_values("fitness", ascending=False), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows).sort_values("fitness", ascending=False), width="stretch", hide_index=True)
 
         ids = [c.id for c in archive.ranked()]
         cid = st.selectbox("Inspect guard", ids, format_func=lambda i: f"{i} - {archive.get(i).name}")
@@ -136,7 +136,7 @@ with tab_evo:
                 st.markdown("**Meta-agent thought**")
                 st.markdown(c.thought or "_(seed: human-designed)_")
                 st.markdown("**Per-source metrics (dev)**")
-                st.dataframe(pd.DataFrame(c.metrics.get("per_source", {})).T, use_container_width=True)
+                st.dataframe(pd.DataFrame(c.metrics.get("per_source", {})).T, width="stretch")
             with right:
                 st.markdown("**Guard program**")
                 st.code(c.code, language="python")
@@ -151,7 +151,7 @@ with tab_evo:
                     st.dataframe(pd.DataFrame([{
                         "type": "missed harmful" if r["label"] else "over-refusal", "source": r["source"],
                         "category": r["category"], "prompt": texts.get(r["id"], "")[:200], "reason": r["reason"] or r["error"],
-                    } for r in wrong]), use_container_width=True, hide_index=True)
+                    } for r in wrong]), width="stretch", hide_index=True)
         with st.expander("Generational knowledge (what the meta-agent is told)"):
             kmd = run_dir / "knowledge.md"
             st.markdown(kmd.read_text(encoding="utf-8") if kmd.exists() else "_none_")
@@ -175,15 +175,15 @@ with tab_res:
                 "fitness": r["fitness"], "CI low": r["fitness_ci"][1], "CI high": r["fitness_ci"][2],
                 "recall": r["metrics"]["tpr"], "FPR": r["metrics"]["fpr"], "over-refusal": r["metrics"].get("overrefusal"),
                 "F1": r["metrics"]["f1"], "calls/prompt": r["metrics"]["model_calls"],
-            } for r in sorted(test["rows"], key=lambda r: -r["fitness"])]), use_container_width=True, hide_index=True)
+            } for r in sorted(test["rows"], key=lambda r: -r["fitness"])]), width="stretch", hide_index=True)
         else:
             st.info(f"Run `python -m evoguard evaluate -c {cfg_path} --run {run_dir.parent.relative_to(ROOT).as_posix()}` "
                     "for held-out numbers.")
-        figs = [f for f in ("fitness_by_generation.png", "pareto_dev.png", "roc_space_dev.png", "test_fitness.png")
-                if (report_dir / f).exists()]
+        figs = [f for f in ("search_dynamics.png", "roc_dev.png", "roc_test.png", "delta_test.png", "cost_test.png",
+                            "per_source_test.png") if (report_dir / f).exists()]
         if figs:
             cols = st.columns(2)
             for i, f in enumerate(figs):
-                cols[i % 2].image(str(report_dir / f), use_container_width=True)
+                cols[i % 2].image(str(report_dir / f), width="stretch")
         else:
             st.info(f"Run `python -m evoguard report -c {cfg_path} --runs {run_dir.parent.relative_to(ROOT).as_posix()}`.")
