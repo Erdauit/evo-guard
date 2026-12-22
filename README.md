@@ -630,6 +630,134 @@ neighbours, and falls back to Llama Guard 3 when the judge's answer is unusable.
 
 ## 7. Reproduce it
 
+### Run it on another computer
+
+Use this to move the project to a stronger machine and start new experiments there.
+
+**1. Prerequisites**
+
+| What | Needed | Notes |
+|---|---|---|
+| OS | Windows 10/11 or Linux | all results here come from Windows 11; on Linux only the package versions were checked |
+| GPU | NVIDIA, 8 GB of VRAM or more, recent driver | the mock smoke test and the API-only preset need no GPU |
+| RAM | 16 GB; for Inkling 2 Mini about 20 GB *free* | the pilot ran on 32 GB |
+| Disk | about 15 GB for the pilot's three models | plus 9 GB for `qwen2.5-coder:14b`, 20 GB for `:32b`, 19 GB for `inkling-2-mini` |
+| Python | 3.12 or 3.13 | the tested package versions below do not install on 3.10 or 3.14 |
+| Git | any recent version | on Windows it includes Git Bash, which runs `scripts/*.sh` |
+| [Ollama](https://ollama.com/download) | running in the background | serves every local model at `http://127.0.0.1:11434` |
+
+Local runs need no API keys. Turn off sleep before a long run.
+
+**2. Install**
+
+```powershell
+git clone https://github.com/Erdauit/evo-guard.git
+cd evo-guard
+python -m venv .venv
+.venv\Scripts\activate            # Linux: source .venv/bin/activate
+python -m pip install numpy==2.1.3 pandas==2.2.3 scikit-learn==1.6.1 scipy==1.15.2 joblib==1.4.2 pyyaml==6.0.2 requests==2.32.3 openai==1.61.1 matplotlib==3.9.3 pytest==9.0.3 streamlit==1.68.0
+python -m pytest -q               # 53 tests, no GPU or models needed
+```
+
+These are the versions behind the results in this README. `pip install -r requirements.txt` takes the newest ones
+instead, which we have not tested; if you copy the trained classifier, keep scikit-learn at 1.6.1.
+
+**3. Models, data, health check**
+
+```powershell
+ollama pull llama-guard3:8b       # Llama Guard 3, 4.9 GB
+ollama pull qwen2.5:3b            # LLM judge, 1.9 GB
+ollama pull qwen2.5-coder:7b      # meta-agent, 4.7 GB
+python -m evoguard prepare-data -c configs/local_check.yaml        # downloads HarmBench, ToxicChat, XSTest
+python -m evoguard train-classifier -c configs/local_check.yaml
+python -m evoguard check -c configs/local_check.yaml               # all lines "ok", except "wildguard disabled"
+```
+
+The split is deterministic: from the same raw files, a clean clone reproduces our train, dev and test files exactly.
+
+**4. Copy from the old computer (optional, about 300 MB)**
+
+Git does not contain these folders. Stop all runs first, then copy them into the new clone.
+
+| Folder | Why |
+|---|---|
+| `runs/` | finished experiments; needed for `study`, the demo's stored runs and `app/showcase.py` |
+| `data/` | guarantees the same splits, even if a dataset changes online |
+| `artifacts/` | the trained TF-IDF classifier |
+| `.cache/` | stored model answers, so Llama Guard 3 and the judge are not asked the same prompts again |
+
+Clone the code with Git even if you copy these: `.sh` files copied from a Windows checkout have Windows line endings and
+fail on Linux. Do not publish `data/`, `runs/` or `.cache/`: they contain dataset prompts.
+
+**5. Choose models for the GPU**
+
+Only the 8 GB row was measured. The others are estimates: model size plus the memory of a 32k context, on top of
+7 GB for Llama Guard 3 and the judge.
+
+| VRAM | Setup |
+|---|---|
+| 8 GB | `configs/local_check.yaml` as it is: 7B meta-agent, 16 of the judge's layers on the GPU |
+| 12 GB | set `llm.guard.num_gpu: null`, so the whole judge stays on the GPU next to Llama Guard 3 |
+| 16 GB | the same, and the 7B meta-agent (32k context) also stays loaded: about 14 GB in total |
+| 24 GB | `qwen2.5-coder:14b` as the meta-agent: about 22 GB in total |
+| 48 GB | `qwen2.5-coder:32b` as the meta-agent: about 36 GB in total |
+
+If the models do not fit together, Ollama swaps them: runs still work, but slower. `ollama ps` shows what is loaded and
+how much of it is on the GPU.
+
+**6. Start a new experiment**
+
+Create `configs/big_gpu.yaml` (this example is for 24 GB):
+
+```yaml
+inherit: local_check.yaml
+run_name: big_gpu            # results go to runs/big_gpu
+fitness:
+  dev_weights: train         # the selection rule of §4.4
+llm:
+  guard:
+    num_gpu: null            # the whole judge on the GPU
+  meta:
+    model: qwen2.5-coder:14b
+    num_ctx: 32768           # prompts grow with every generation; 16k is too short for 10
+search:
+  generations: 10
+```
+
+```powershell
+ollama pull qwen2.5-coder:14b
+python -m evoguard check -c configs/big_gpu.yaml
+python -m evoguard evolve -c configs/big_gpu.yaml --seeds 0 --generations 1   # short trial: shows the time per generation
+python -m evoguard evolve -c configs/big_gpu.yaml --seeds 0 1 2               # full run; continues the trial
+python -m evoguard evaluate -c configs/big_gpu.yaml --run runs/big_gpu --split test --top 3
+python -m evoguard report -c configs/big_gpu.yaml --runs runs/big_gpu         # runs/big_gpu/report/report.md
+```
+
+An ablation on top of it:
+
+```powershell
+python -m evoguard evolve -c configs/ablations/no_reflexion.yaml --base configs/big_gpu.yaml --set run_name=big_abl_no_reflexion --seeds 0 1 2
+```
+
+Rules that keep the results usable:
+
+* **New experiment, new `run_name`.** An existing name continues the old run instead of starting a new one. After a
+  crash this is what you want: repeat the same command.
+* **Change one thing at a time.** To compare with the runs here, keep Llama Guard 3, the judge (`qwen2.5:3b`), the data
+  and the seeds, and change only the meta-agent or the search. A different judge changes the baselines too, so those
+  runs need their own baselines and do not belong in the same table.
+* **`study --group NAME=PATH`** adds a run group to the comparison, but counts an unknown name as an ablation.
+
+**Linux.** The study scripts look for `.venv/Scripts/python`, so pass the interpreter:
+`PY=.venv/bin/python bash scripts/run_local_mix.sh`. `scripts/inkling_server.sh` works only on Windows; on Linux, serve
+the model with any OpenAI-compatible server on port 8091.
+
+**Windows.** Run `scripts/*.sh` from Git Bash with the virtual environment in place; in PowerShell, `bash` may start WSL
+instead.
+
+**Inkling on a larger GPU.** `bash scripts/inkling_server.sh 20` keeps the expert weights of only the first 20 layers on
+the CPU (default: all). Lower the number until the GPU is nearly full, and leave 7 GB for Llama Guard 3 and the judge.
+
 ### Offline smoke test (1 minute, no keys, no GPU)
 
 The `mock` config runs the whole pipeline on a toy dataset with deterministic fake models. The numbers mean
