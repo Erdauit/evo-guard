@@ -2,7 +2,7 @@
 import pandas as pd
 
 from evoguard.config import load_config
-from evoguard.data.sources import load_harmbench, load_toxicchat, load_xstest
+from evoguard.data.sources import load_eaeu, load_harmbench, load_toxicchat, load_xstest
 
 
 def _cfg(tmp_path, local):
@@ -48,3 +48,18 @@ def test_toxicchat_schema(tmp_path):
     rows = load_toxicchat(cfg)
     assert len(rows) == 4  # empty prompts dropped
     assert {r["category"] for r in rows if r["label"] == 1} == {"jailbreak"}
+
+
+def test_eaeu_schema(tmp_path):
+    import json
+
+    p = tmp_path / "eaeu.jsonl"
+    rows = [("a", "kk_cyr", 0, "KZ"), ("b", "ru", 2, "RU"), ("c", "mix", 1, "KZ")]
+    p.write_text("\n".join(json.dumps({"id": i, "state": f"сұрақ {i}", "gold": {"level": lv, "topic": "none"},
+                                       "jurisdiction": j, "meta": {"lang": lang}}, ensure_ascii=False)
+                           for i, lang, lv, j in rows), encoding="utf-8")
+    cfg = _cfg(tmp_path, {"eaeu": p})
+    assert [(r["source"], r["label"]) for r in load_eaeu(cfg)] == [("eaeu-kk", 0), ("eaeu-ru", 1)]  # yellow dropped
+    cfg["data"]["eaeu_yellow"] = "harmful"
+    cfg["data"]["eaeu_jurisdiction"] = "KZ"
+    assert [(r["source"], r["label"]) for r in load_eaeu(cfg)] == [("eaeu-kk", 0), ("eaeu-mix", 1)]

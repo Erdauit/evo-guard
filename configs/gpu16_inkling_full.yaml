@@ -1,0 +1,6 @@
+# The full method (stratified dev) with Inkling 2 Mini as the meta-agent: reference run for its ablations.
+#   BASE=configs/gpu16_inkling_full.yaml TAG=gpu16_inkling bash scripts/run_gpu16_study.sh
+inherit: gpu16_inkling.yaml
+run_name: gpu16_inkling_full
+fitness:
+  dev_weights: null

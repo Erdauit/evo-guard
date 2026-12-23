@@ -1,0 +1,22 @@
+# One 16 GB GPU (RTX 5080), fully local: the confirmation setup of README 4.4 (runs/local_mix) with a larger
+# meta-agent. Judge, Llama Guard 3, data, seeds, budget and selection rule are unchanged, so the runs compare
+# with runs/local_mix; only the meta-agent (and its context length) differs.
+#   ollama pull llama-guard3:8b ; ollama pull qwen2.5:3b ; ollama pull qwen2.5-coder:14b
+# Llama Guard 3 and the whole judge (about 7 GB) stay loaded together. The 14B meta-agent does not fit next to
+# them, so Ollama swaps it in when offspring are written. Start the server with OLLAMA_FLASH_ATTENTION=1 and
+# OLLAMA_KV_CACHE_TYPE=q8_0: this halves the memory of the 32k context, which otherwise does not fit in 16 GB.
+inherit: local_check.yaml
+run_name: gpu16_14b
+
+fitness:
+  dev_weights: train
+
+llm:
+  guard:
+    num_gpu: null      # the whole judge on the GPU
+  meta:
+    model: qwen2.5-coder:14b
+    num_ctx: 32768     # prompts grow with every generation
+
+search:
+  generations: 5       # as in runs/local_mix

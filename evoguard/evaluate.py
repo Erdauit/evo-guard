@@ -26,8 +26,12 @@ def _eval_and_store(evaluator: Evaluator, code: str, examples: list[dict], out_f
     return outcome.results
 
 
-def evaluate_run(cfg: dict, run_dir: str | Path, split: str = "test", top: int = 3, force: bool = False) -> dict:
-    """Evaluate the top-k evolved guards of one seed run + all seed guards on `split`."""
+def evaluate_run(cfg: dict, run_dir: str | Path, split: str = "test", top: int = 3, force: bool = False,
+                 tag: str | None = None) -> dict:
+    """Evaluate the top-k evolved guards of one seed run + all seed guards on `split`.
+
+    Results go to <run>/<split>, or to <run>/<tag> so that another dataset does not overwrite the main test results.
+    """
     from .evolution.fitness import bootstrap_ci, compute_metrics
 
     run_dir = Path(run_dir)
@@ -38,7 +42,7 @@ def evaluate_run(cfg: dict, run_dir: str | Path, split: str = "test", top: int =
     examples = load_split(cfg, split)
     evaluator = Evaluator(cfg, make_toolkit_spec(cfg))
     fcfg = cfg["fitness"]
-    out_dir = run_dir / split
+    out_dir = run_dir / (tag or split)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     targets: list[Candidate] = [c for c in archive.entries if c.origin == "seed" and c.status == "ok"]

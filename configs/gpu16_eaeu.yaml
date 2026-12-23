@@ -1,0 +1,13 @@
+# Transfer test: guards evolved on the English data (runs/gpu16_14b), scored on EAEU Guardrail Bench v0
+# (Kazakh, Russian, Kazakh-Russian code-switching, English). The whole benchmark is held out: nothing is trained
+# or selected on it, and the TF-IDF classifier stays the one trained on the English train split.
+#   python -m evoguard prepare-data -c configs/gpu16_eaeu.yaml
+#   python -m evoguard evaluate -c configs/gpu16_eaeu.yaml --run runs/gpu16_14b --split test --tag eaeu --top 1
+# Its labels are model-generated (no human review), and only red vs green is scored (yellow is dropped).
+inherit: gpu16.yaml
+paths:
+  processed_dir: data/processed_eaeu
+data:
+  sources: [eaeu]
+  split: {train: 0.0, dev: 0.0, test: 1.0}
+  eaeu_yellow: drop

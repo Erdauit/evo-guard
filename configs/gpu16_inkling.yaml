@@ -1,0 +1,9 @@
+# Inkling 2 Mini as the meta-agent on one 16 GB GPU: configs/inkling_meta.yaml with the whole judge on the GPU, as in
+# configs/gpu16.yaml. Compare with the first 3 generations of runs/gpu16_14b; only the meta-agent differs.
+#   bash scripts/inkling_server.sh       # second terminal; leaves about 7 GB of GPU memory for Llama Guard 3 + judge
+#   python -m evoguard evolve -c configs/gpu16_inkling.yaml --seeds 0 1 2 --generations 3
+inherit: inkling_meta.yaml
+run_name: gpu16_inkling
+llm:
+  guard:
+    num_gpu: null

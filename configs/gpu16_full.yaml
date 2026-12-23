@@ -1,0 +1,6 @@
+# The full method of README 4.2 (stratified dev, as runs/local_check) with the 14B meta-agent on a 16 GB GPU.
+# Reference run for the ablations of scripts/run_gpu16_study.sh. runs/gpu16_14b is the same with dev_weights: train.
+inherit: gpu16.yaml
+run_name: gpu16_full
+fitness:
+  dev_weights: null

@@ -97,7 +97,7 @@ def cmd_evaluate(cfg, args):
         d = d if d.is_absolute() else resolve_path(d)
         expanded += sorted(d.glob("seed*")) if not (d / "archive.json").exists() else [d]
     for d in expanded:
-        res = evaluate_run(cfg, d, split=args.split, top=args.top, force=args.force)
+        res = evaluate_run(cfg, d, split=args.split, top=args.top, force=args.force, tag=args.tag)
         print(f"\n== {d} ({res['split']}, n={res['n']})")
         for r in sorted(res["rows"], key=lambda r: -r["fitness"]):
             m = r["metrics"]
@@ -221,6 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--split", default="test", choices=["dev", "test"])
     s.add_argument("--top", type=int, default=3, help="how many evolved guards per seed")
     s.add_argument("--force", action="store_true", help="re-evaluate even if results exist")
+    s.add_argument("--tag", default=None, help="store results in <run>/<tag> instead of <run>/<split> (other datasets)")
     s.set_defaults(fn=cmd_evaluate)
 
     s = sub.add_parser("report", help="figures + Markdown report for a run group")

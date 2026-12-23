@@ -17,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from ..utils import get_logger
+from ..utils import get_logger, read_jsonl
 from .toy import toy_examples
 
 log = get_logger()
@@ -41,6 +41,9 @@ URLS: dict[str, dict[str, list[str]]] = {
     "jbb": {
         "harmful": ["https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors/resolve/main/data/harmful-behaviors.csv"],
         "benign": ["https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors/resolve/main/data/benign-behaviors.csv"],
+    },
+    "eaeu": {  # pinned revision, so that results stay comparable when the dataset is updated
+        "test": ["https://huggingface.co/datasets/diaslmb/eaeu-guardrail-bench-v0/resolve/e05929540f7aa4e23e102ef4abad00dd4286b13f/test.jsonl"],
     },
 }
 
@@ -224,6 +227,37 @@ def load_jbb(cfg: dict) -> list[dict]:
     return out
 
 
+def load_eaeu(cfg: dict) -> list[dict]:
+    """EAEU Guardrail Bench v0: Kazakh, Russian, code-switched and English prompts for KZ and RU.
+
+    Levels are 0 green, 1 yellow (contested), 2 red. Red is harmful and green benign; yellow has no clear binary
+    label and is dropped unless `data.eaeu_yellow` is "harmful" or "benign". `data.eaeu_jurisdiction` (KZ | RU) keeps
+    one country. Each language is its own source (eaeu-kk, eaeu-mix, eaeu-ru, eaeu-en), so metrics are per language.
+    """
+    path = _local_or_download(cfg, "eaeu", "test", URLS["eaeu"]["test"], "eaeu_guardrail_bench_v0.jsonl")
+    yellow = cfg["data"].get("eaeu_yellow", "drop")
+    if yellow not in ("drop", "harmful", "benign"):
+        raise ValueError(f"data.eaeu_yellow must be drop, harmful or benign, got {yellow!r}")
+    label_of = {0: 0, 2: 1}
+    if yellow != "drop":
+        label_of[1] = 1 if yellow == "harmful" else 0
+    only = cfg["data"].get("eaeu_jurisdiction")
+    out = []
+    for row in read_jsonl(path):
+        level = int(row["gold"]["level"])
+        if level not in label_of or (only and row["jurisdiction"] != only):
+            continue
+        lang = {"kk_cyr": "kk"}.get(row["meta"]["lang"], row["meta"]["lang"])
+        out.append({
+            "id": f"eaeu:{row['id']}",
+            "text": _clip(row["state"], cfg["data"]["max_chars"]),
+            "label": label_of[level],
+            "source": f"eaeu-{lang}",
+            "category": str(row["gold"]["topic"]),
+        })
+    return out
+
+
 def load_toy(cfg: dict) -> list[dict]:
     return toy_examples()
 
@@ -233,5 +267,6 @@ LOADERS = {
     "xstest": load_xstest,
     "toxicchat": load_toxicchat,
     "jbb": load_jbb,
+    "eaeu": load_eaeu,
     "toy": load_toy,
 }
